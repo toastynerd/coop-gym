@@ -6,7 +6,8 @@ A prototype co-op game for two **original Game Boys** joined by a normal link ca
 2. **Starter room.** Choose Charmander, Squirtle or Bulbasaur. You can't both have the same one.
 3. **First area.** Three gyms: Grass, Fire and Water. Each has an apprentice, and a leader behind a locked door.
 4. **Pokémon Center.** A guard lets you in once the two of you have beaten two different leaders. Only here can you heal and trade. Its right-hand door leads on.
-5. **Second area.** Five gyms and some tall grass. Beat any three leaders between you to finish.
+5. **Second area.** Five gyms and some tall grass. Beat any three leaders between you to open the hall in the middle.
+6. **Third area.** A boss rush. The two of you take turns, and items you win go to your partner. You finish once both of you have beaten the last boss.
 
 A clock at the top of the screen, shared by both players, starts with the first starter and stops at the finish.
 
@@ -48,7 +49,7 @@ Choose **NEW GAME** in both windows and pick a name. Use Start → SAVE in the g
 - `./play.sh --fresh` deletes both players' saves first.
 - `./play.sh --color` emulates a Game Boy Color.
 - `./play.sh --gyms` skips the menus and starts both players outside the first gyms, linked, as Charmander and Squirtle. Name two others to change that: `./play.sh --gyms bulbasaur squirtle`. It always starts from the same point and leaves your normal saves alone.
-- `./play.sh --area2` does the same in the second area.
+- `./play.sh --area2` does the same in the second area, and `./play.sh --area3` at the boss rush.
 
 `setup.sh` needs macOS, the Xcode command line tools and [Homebrew](https://brew.sh).
 
@@ -81,7 +82,7 @@ The game code is [pokered](https://github.com/pret/pokered) plus `patches/coop.p
 | `vendor/pokered/scripts/RedsHouse2F.asm` | The starter building: lobby, starters and doors (it replaces Red's bedroom) |
 | `vendor/pokered/engine/coop/gym_scripts.asm` | How the gyms work, and their rewards |
 | `vendor/pokered/engine/coop/map_scripts.asm` | Shared by all maps: progress, news about the partner, doors, the two-gym rule |
-| `vendor/pokered/scripts/` | `PalletTown` is the first area, `RedsHouse1F` the Grass gym, `BluesHouse` Fire, `OaksLab` Water, `ViridianPokecenter` the Center and trade desk, `CinnabarIsland` the second area, and `ViridianMart`, `ViridianSchoolHouse`, `ViridianNicknameHouse`, `ViridianGym` and `DiglettsCaveRoute2` its gyms (Brock, Lt. Surge, Koga, Sabrina, Lance) |
+| `vendor/pokered/scripts/` | `PalletTown` is the first area, `RedsHouse1F` the Grass gym, `BluesHouse` Fire, `OaksLab` Water, `ViridianPokecenter` the Center and trade desk, `CinnabarIsland` the second area, `ViridianMart`, `ViridianSchoolHouse`, `ViridianNicknameHouse`, `ViridianGym` and `DiglettsCaveRoute2` its gyms (Brock, Lt. Surge, Koga, Sabrina, Lance), and `ViridianForestNorthGate` the third area |
 | `vendor/pokered/data/trainers/parties.asm` | The trainers' Pokémon (look for "Co-op gyms") |
 | `vendor/pokered/data/maps/objects/` | Warps, signs and where the characters stand, in files of the same names |
 | `vendor/pokered/engine/coop/partner_sprite.asm` | Showing the partner |
@@ -93,7 +94,7 @@ The game code is [pokered](https://github.com/pret/pokered) plus `patches/coop.p
 
 ## How the link works
 
-Each Game Boy continuously repeats its complete progress, clock and position in an 11-byte packet, one byte per frame. Nothing is acknowledged or resent: a lost byte is simply replaced by the next packet. The two units take random turns offering to run the clock until one leads and the other follows.
+Each Game Boy continuously repeats its complete progress, clock and position in a 13-byte packet, one byte per frame. Nothing is acknowledged or resent: a lost byte is simply replaced by the next packet. The two units take random turns offering to run the clock until one leads and the other follows.
 
 Choosing a starter is the one thing that needs agreement. A Game Boy announces its claim, then waits until its partner's packets confirm having seen it. If both claim the same one at once, the unit running the clock wins.
 
@@ -101,8 +102,9 @@ Choosing a starter is the one thing that needs agreement. A Game Boy announces i
 
 ```
 python3 linktest/test_link.py            # everything, about two minutes
-python3 linktest/test_link.py finish     # one test
+python3 linktest/test_link.py gifts      # one test
 python3 linktest/balance.py 4            # how often each Pokémon beats each trainer of area 2, several minutes
+python3 linktest/balance.py 4 --bosses   # the same for area 3
 ```
 
 The tests run two emulated Game Boys with scripted players. They cover the lobby and starters, the first area with every pair of starters, losing in every gym, the two-gym rule, healing and trading, saving, unplugging mid-battle and mid-trade, flickering cables and lost interrupts.
@@ -114,7 +116,8 @@ The tests run two emulated Game Boys with scripted players. They cover the lobby
 - Everyone sees themselves as Red and their partner as Blue.
 - Trading uses the original trade screen, which waits forever if the cable stays out. Your game is saved just before, so you can switch off.
 - Link battles are disabled.
-- With six Pokémon or a full bag, a gym's reward or prize is lost.
+- With six Pokémon or a full bag, a gym's reward or prize is lost. Items from your partner wait until there is room.
+- Losing in the third area leads back to its entrance. Anywhere else, it leads back to the starter building.
 
 ## Legal
 

@@ -5,7 +5,7 @@ from rig import ROOT, Rig, _build
 
 CHARMANDER, SQUIRTLE, BULBASAUR = 1, 2, 3
 SPECIES = {CHARMANDER: 0xB0, SQUIRTLE: 0xB1, BULBASAUR: 0x99}
-FIELD, AREA_2, BUILDING, CENTER = 0x00, 0x08, 0x26, 0x29 # maps
+FIELD, AREA_2, BUILDING, CENTER, AREA_3 = 0x00, 0x08, 0x26, 0x29, 0x2F # maps
 GRASS, FIRE, WATER = 0, 1, 2 # gyms
 BROCK, SURGE, KOGA, SABRINA, LANCE = range(3, 8) # the gyms of area 2
 GYM_MAPS = {GRASS: 0x25, FIRE: 0x27, WATER: 0x28, BROCK: 0x2A, SURGE: 0x2B, KOGA: 0x2C, SABRINA: 0x2D, LANCE: 0x2E}
@@ -14,9 +14,9 @@ OWN = {CHARMANDER: FIRE, SQUIRTLE: WATER, BULBASAUR: GRASS} # the gym of the sam
 REWARD = {GRASS: 0xBC, FIRE: 0x52, WATER: 0x47} # Bellsprout, Vulpix, Poliwag
 AREA_2_REWARDS = {BROCK: 0xA9, SURGE: 0x54, KOGA: 0x19, SABRINA: 0x30, LANCE: 0x58} # Geodude, Pikachu, Gastly, Drowzee, Dratini
 FIELD_DOORS = {BUILDING: (15, 21), 0x25: (8, 13), 0x27: (18, 13), 0x28: (28, 13), CENTER: (15, 5)}
-AREA_2_DOORS = {0x2A: (8, 5), 0x2B: (18, 5), 0x2C: (28, 5), 0x2D: (8, 17), 0x2E: (28, 17), CENTER: (15, 25)}
+AREA_2_DOORS = {0x2A: (8, 5), 0x2B: (18, 5), 0x2C: (28, 5), 0x2D: (8, 17), 0x2E: (28, 17), CENTER: (15, 25), AREA_3: (18, 17)}
 BLOCKSETS = {m: open(f"{ROOT}/vendor/pokered/gfx/blocksets/{n}.bst", "rb").read() for n, ms in
-             dict(overworld=(FIELD, AREA_2), gym=(0x25, 0x26, 0x27, 0x28, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E), pokecenter=(CENTER,)).items() for m in ms}
+             dict(overworld=(FIELD, AREA_2), gym=(0x25, 0x26, 0x27, 0x28, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, AREA_3), pokecenter=(CENTER,)).items() for m in ms}
 def _battle_data():
     """Moves as (power, type, accuracy), and how well each type does against others, from the game's source."""
     src = lambda f: re.sub(r";.*", "", open(f"{ROOT}/vendor/pokered/{f}").read())
@@ -139,8 +139,8 @@ class Game(Rig):
         """From wherever we are indoors to the area outside."""
         m = self.r(i, "wCurMap")
         if m in (FIELD, AREA_2): return
-        area2 = 0x2A <= m <= 0x2E
-        x, y = {BUILDING: (4, 12), CENTER: (3, 6)}.get(m, (6, 14) if area2 else (4, 14))
+        area2 = 0x2A <= m <= AREA_3
+        x, y = {BUILDING: (4, 12), CENTER: (3, 6), AREA_3: (6, 30)}.get(m, (6, 14) if area2 else (4, 14))
         yield from self.travel(i, x, y)
         yield from self.go(i, "down", AREA_2 if area2 else FIELD)
         yield from self.close(i)
@@ -779,7 +779,7 @@ def at_area_2(seed=0, **k):
     def onward(i): yield from g.travel(i, 9, 6); yield from g.go(i, "down", AREA_2); yield from g.close(i)
     g.do(onward(0), onward(1)); [give_team(g, i, **k) for i in (0, 1)]; g.min_alive = 99; return g
 
-def give_team(g, i, team=(("MEWTWO", 60),), stranger=False):
+def give_team(g, i, team=(("MEWTWO", 60),), stranger=False, names=False):
     from balance import mon
     poke = lambda name, off, v: g.L.unit_write(g.p, i, g.sym[name] + off, v)
     poke("wPartyCount", 0, len(team)); poke("wPartySpecies", len(team), 0xFF)
@@ -787,7 +787,9 @@ def give_team(g, i, team=(("MEWTWO", 60),), stranger=False):
         s = mon(name, level, random.Random(k)); poke("wPartySpecies", k, s[0])
         for j, b in enumerate(s): poke("wPartyMon1Species", k * 44 + j, b)
         for j in range(2): poke("wPartyMon1OTID", k * 44 + j, g.r(i, "wPlayerID", j) ^ (0x55 if stranger else 0))
-        for j in range(11): poke("wPartyMonNicks", k * 11 + j, 0x50 if j else 0x80); poke("wPartyMonOT", k * 11 + j, 0x50 if j else 0x80)
+        for j in range(11):
+            poke("wPartyMonNicks", k * 11 + j, (ord(name[j]) - 65 + 0x80 if j < len(name) else 0x50) if names else 0x50 if j else 0x80)
+            poke("wPartyMonOT", k * 11 + j, g.r(i, "wPlayerName", j) if names else 0x50 if j else 0x80)
 
 APPRENTICE_SPOT, LEADER_SPOT, SIDE_SPOT, SWITCH = (10, 3), (2, 3), (6, 3), (7, 9)
 def bag(g, i): return {g.r(i, "wBagItems", 2 * k): g.r(i, "wBagItems", 2 * k + 1) for k in range(g.r(i, "wNumBagItems"))}
@@ -842,18 +844,108 @@ def nobody_locked_in():
     g.do(b=lose()); g.frames(60); assert not g.flags(1) & 1 << BROCK
     return "always a way out"
 
-def finish():
-    """Three leaders of area 2, whoever beats them, stop both clocks at the same time. Two don't, nor do more in area 1."""
-    g = at_area_2(5); done = lambda i: g.r(i, "wCoopFinished"); quiet = lambda: [(g.frames(90), g.do(g.close(0), g.close(1))) for _ in range(4)]
-    cheat(g, 0, WATER, 7); cheat(g, 0, SURGE, 7); cheat(g, 1, SURGE, 7); cheat(g, 1, LANCE, 7); quiet(); assert not done(0) and not done(1), "finished too early"
-    t = g.time(0); g.frames(200); assert g.time(0) > t
-    cheat(g, 1, KOGA, 7); g.until(lambda: done(0) and done(1), 300, "the finish"); quiet_t = None
+def quiet(g, n=4):
+    """Read all the news there is, unless in battle."""
+    for _ in range(n): g.frames(90); g.do(*[None if g.r(i, "wIsInBattle") else g.close(i) for i in (0, 1)])
+
+def hall_opens():
+    """Three leaders of area 2, whoever beats them, open area 3 for both. Two don't, nor do more in area 1."""
+    g = at_area_2(5); front = (18, 18)
+    cheat(g, 0, WATER, 7); cheat(g, 0, SURGE, 7); cheat(g, 1, SURGE, 7); cheat(g, 1, LANCE, 7); quiet(g); assert not g.route(0, front) and not g.route(1, front), "open too early"
+    g.do(a=g.travel(0, 18, 19)); g.do(a=g.talk(0, "up")); g.frames(60); g.shot("hall-guard"); g.do(a=g.close(0))
+    cheat(g, 1, KOGA, 7); quiet(g); assert g.route(0, front) and g.route(1, front), "still closed"
+    g.do(g.enter(0, AREA_3), g.enter(1, AREA_3)); assert g.pos(0) == g.pos(1) == (6, 31); g.do(g.leave(0), g.leave(1)); assert g.pos(0) == g.pos(1) == (18, 18)
+    t = g.time(0); g.frames(120); assert g.time(0) > t; return "open to both, and the clock goes on"
+
+BOSS_ITEMS = (0x13, 0x35, 0x13, 0x34) # Super Potion, Revive, Super Potion, Full Heal
+BOSS_SWITCH, OAK_SPOT = (11, 31), (6, 3)
+def boss_spot(k): return (2, 27 - 8 * k) if k < 4 else OAK_SPOT
+def helper_spot(k): return (10, 27 - 8 * k)
+def bosses(g, i): return (g.r(i, "wEventFlags", 0x560 // 8) | g.r(i, "wEventFlags", 0x568 // 8) << 8) >> 2 & 0x1F
+def beat_bosses(g, i, bits): a = g.sym["wEventFlags"] + 0x560 // 8; g.L.unit_write(g.p, i, a, g.r(i, a) | bits << 2)
+def items(g, i): return sum(bag(g, i).get(n, 0) for n in {*BOSS_ITEMS})
+
+def at_area_3(seed=0, **k):
+    g = at_area_2(seed, **k); [cheat(g, 0, gym, 7) for gym in (BROCK, SURGE, KOGA)]; quiet(g)
+    g.do(g.enter(0, AREA_3), g.enter(1, AREA_3)); quiet(g, 1); g.min_alive = 99; return g
+
+def meet(g, i, spot):
+    """Walk up to a trainer and start the battle."""
+    yield from g.travel(i, *spot); yield from g.talk(i, "up"); yield from g.mash(i, lambda: g.r(i, "wIsInBattle"))
+def boss(g, i, k):
+    yield from meet(g, i, boss_spot(k)); yield from g.battle(i, lambda: g.idle(i) and (bosses(g, i) >> k & 1 or g.pos(i)[1] >= 30)); yield from g.close(i)
+    assert bosses(g, i) >> k & 1, f"lost to boss {k + 1}"
+def helper(g, i, k):
+    n = g.r(i, "wCoopGiftsSent"); yield from meet(g, i, helper_spot(k)); yield from g.battle(i, lambda: g.idle(i) and g.r(i, "wCoopGiftsSent") > n); yield from g.close(i)
+
+def boss_rush(seed):
+    """Area 3 as it is meant to be done, by either player first."""
+    g = at_area_3(seed); a = seed % 2; way = lambda i, spot: g.route(i, spot) is not None; duo = lambda i, x, y=None: g.do(*((x, y) if i == 0 else (y, x)))
+    bossy = lambda i: [k for k in range(5) if way(i, boss_spot(k))]; helps = lambda i: [k for k in range(4) if way(i, helper_spot(k))]; both = [0]
+    g.watch.append(lambda: both.__setitem__(0, both[0] + (g.r(0, "wIsInBattle") == g.r(1, "wIsInBattle") == 2)))
+    assert not any(bossy(i) + helps(i) for i in (0, 1)), "open from the start"; g.shot("bosses-0")
+    g.do(g.travel(0, *BOSS_SWITCH), g.travel(1, *BOSS_SWITCH)); g.frames(60); assert not bossy(0) and not bossy(1), "both could go in"
+    duo(a, g.travel(a, 8, 30)); g.frames(60); assert bossy(a) == [0] and not bossy(1 - a)
+    for k in range(4):
+        me, you = (a, 1 - a) if k % 2 == 0 else (1 - a, a)
+        assert bossy(me) == [k] and not bossy(you), f"boss {k + 1}: open to {bossy(me)} and {bossy(you)}"
+        duo(me, g.travel(me, *boss_spot(k))); g.frames(60); assert not bossy(you) and helps(you) == [k] and not helps(me), "nothing to do for the partner"
+        both[0] = 0; n = items(g, me); duo(you, helper(g, you, k), boss(g, me, k)); assert both[0] > 100, "they never fought at the same time"
+        quiet(g); hall = 29 - 8 * k; g.do(g.travel(0, 6, hall), g.travel(1, 7, hall)); g.frames(60); assert items(g, me) == n + 1, f"{n} items became {items(g, me)}"; g.shot(f"bosses-{k + 1}")
+        assert bosses(g, 0) | bosses(g, 1) == (2 << k) - 1 and not bosses(g, 0) & bosses(g, 1)
+    # both have to beat the last one, with the same team
+    assert bossy(0) == bossy(1) == [4] and not helps(0) and not helps(1); g.do(g.travel(0, *OAK_SPOT), g.travel(1, *OAK_SPOT))
+    g.frames(30); g.shot("oak"); g.do(meet(g, 0, OAK_SPOT), meet(g, 1, OAK_SPOT)); g.frames(300)
+    team = lambda i: [(g.r(i, "wEnemyPartySpecies", k), g.r(i, "wEnemyMon1Level", 44 * k)) for k in range(g.r(i, "wEnemyPartyCount"))]
+    assert team(0) == team(1) and len(team(0)) == 4, (team(0), team(1)); fight = lambda i: g.battle(i, lambda: g.idle(i) and bosses(g, i) >> 4 & 1)
+    duo(a, fight(a)); quiet(g, 1); assert not g.r(0, "wCoopFinished") and not g.r(1, "wCoopFinished") and helps(a) == [3], "the winner can't help"
+    duo(1 - a, fight(1 - a)); g.do(g.close(0), g.close(1)); g.until(lambda: g.r(0, "wCoopFinished") and g.r(1, "wCoopFinished"), 300, "the finish")
     def read(i):
-        while not (g.r(i, "wCoopNews") == 17 and g.r(i, "hWY") == 0): yield from g.tap(i, "b", 4, 30)
+        while not (g.r(i, "wCoopNews") == 23 and g.r(i, "hWY") == 0): yield from g.tap(i, "b", 4, 30)
         for _ in range(90): yield
         yield from g.tap(i, "a", 4, 90)
-    g.do(read(0), read(1)); g.shot("finished"); t = g.time(0), g.time(1); g.frames(300); assert t == (g.time(0), g.time(1)) and t[0] == t[1], f"the clocks show {t}, then {(g.time(0), g.time(1))}"
-    quiet(); assert all(g.r(i, "hWY") == 0x90 for i in (0, 1)); return f"stopped at {t[0]}"
+    g.do(read(0), read(1)); g.shot("finished"); t = g.time(0), g.time(1); quiet(g, 3); g.frames(300)
+    assert t == (g.time(0), g.time(1)) and t[0] == t[1], f"the clocks show {t}, then {(g.time(0), g.time(1))}"
+    assert all(g.r(i, "hWY") == 0x90 for i in (0, 1)) and g.min_alive > 0; g.do(g.leave(0), g.leave(1)); return f"finished at {t[0]}"
+
+def gifts():
+    """Items reach the partner in the middle of a battle, exactly once, whatever happens to the cable, the save or the bag."""
+    g = at_area_3(4); put = lambda i, n, v: g.L.unit_write(g.p, i, g.sym[n], v); send = lambda: put(1, "wCoopGiftsSent", g.r(1, "wCoopGiftsSent") + 1)
+    fill = lambda n: [g.L.unit_write(g.p, 0, g.sym["wNumBagItems"] + k, v) for k, v in enumerate([n] + [x for j in range(n) for x in (0x50 + j, 1)] + [0xFF])]
+    fill(1); g.do(b=g.travel(1, *BOSS_SWITCH)); g.do(a=g.travel(0, *boss_spot(0))); g.do(b=meet(g, 1, helper_spot(0))); g.do(a=meet(g, 0, boss_spot(0)))
+    menu = lambda: g.r(0, "wTileMap", 14 * 20 + 16) == 0xE1; g.do(a=g.mash(0, menu)); species = g.r(0, "wBattleMonSpecies")
+    send(); send(); g.frames(120); assert items(g, 0) == 0, "arrived while choosing"
+    def turn():
+        """Use whatever move comes first, until the next turn."""
+        g.L.unit_write(g.p, 0, g.sym["wEnemyMonHP"], 3); yield from g.tap(0, "a", 4, 40)
+        while items(g, 0) < 2: yield from g.tap(0, "a", 3, 9); g.r(0, "wIsInBattle") or 1 / 0
+    g.do(a=turn()); assert g.r(0, "wIsInBattle") == 2 and g.r(0, "wBattleMonSpecies") == species and bag(g, 0) == {0x50: 1, 0x13: 1, 0x35: 1}, bag(g, 0)
+    g.do(a=g.battle(0, lambda: g.idle(0) and bosses(g, 0) & 1)); quiet(g, 2); assert items(g, 0) == 2 and g.r(0, "wPartyMon1Species") == species
+    # a full bag: it waits
+    fill(20); send(); g.frames(200); assert g.r(0, "wCoopGiftsReceived") == 2 and g.idle(0) and g.r(0, "hWY") == 0x90; fill(3); g.frames(120); g.do(a=g.close(0)); assert bag(g, 0)[0x13] == 1 and g.r(0, "wCoopGiftsReceived") == 3
+    # unplugged: they come later
+    g.cable(False); g.frames(200); send(); send(); g.frames(100); assert items(g, 0) == 1; g.cable(True); g.until(g.linked, 1500, "link"); quiet(g, 3); assert items(g, 0) == 3, items(g, 0)
+    # after a restart, nothing comes twice
+    g.do(b=g.battle(1, lambda: g.idle(1) and g.r(1, "wCoopGiftsSent") == 6)); quiet(g, 3); assert items(g, 0) == 4
+    save(g, 0); g.do(a=g.close(0)); restart(g, 0, "continue_game"); g.until(g.linked, 1500, "link"); quiet(g, 4); assert items(g, 0) == 4 and g.r(0, "wCoopGiftsReceived") == 6
+    # nor is anything stuck if the sender goes back to an old save
+    put(1, "wCoopGiftsSent", 2); g.frames(120); assert g.r(0, "wCoopGiftsReceived") == 2 and items(g, 0) == 4; send(); quiet(g, 2); assert items(g, 0) == 5
+    return "six sent, six received"
+
+def boss_defeat():
+    """Losing leads back to the hall's entrance, healed, with the gates still open, and the other player keeps helping."""
+    g = at_area_3(6); beat_bosses(g, 0, 1); quiet(g); assert g.route(1, boss_spot(1)) and not g.route(0, boss_spot(1)) and g.route(0, helper_spot(1)); give_team(g, 1, [("RATTATA", 2)])
+    def lose(): yield from meet(g, 1, boss_spot(1)); yield from g.battle(1, lambda: g.idle(1) and g.pos(1)[1] == 30)
+    g.do(b=lose()); g.frames(60); assert g.r(1, "wCurMap") == AREA_3 and g.pos(1) == (6, 30) and g.r(1, "wPartyMon1HP", 1) == g.r(1, "wPartyMon1MaxHP", 1) and not bosses(g, 1)
+    g.shot("boss-defeat"); assert g.route(1, boss_spot(1)) and g.route(0, helper_spot(1)); g.do(a=g.travel(0, 7, 29)); g.frames(40); assert g.r(1, "wSprite01StateData1ImageIndex") != 0xFF
+    # nobody is locked in
+    g.do(a=g.travel(0, 12, 19)); beat_bosses(g, 1, 2); g.frames(120); g.do(g.close(0), g.close(1)); assert g.route(0, (6, 30)) and not g.route(1, helper_spot(1))
+    g.do(a=g.travel(0, 2, 11)); g.cable(False); g.frames(200); assert g.route(0, (6, 30)); g.do(a=g.leave(0)); g.cable(True); g.until(g.linked, 1500, "link")
+    # losing elsewhere still leads to the starter building, and a restart to the lobby
+    g.do(b=g.leave(1)); g.do(b=g.visit(1, SURGE)); g.do(a=g.visit(0, SURGE)); g.do(a=g.travel(0, *SWITCH)); give_team(g, 1, [("RATTATA", 2)])
+    def lose2(): yield from meet(g, 1, APPRENTICE_SPOT); yield from g.battle(1, lambda: g.r(1, "wCurMap") == BUILDING and g.idle(1))
+    g.do(b=lose2()); g.do(a=g.leave(0)); g.do(a=g.enter(0, AREA_3)); save(g, 0); g.do(a=g.close(0)); restart(g, 0, "continue_game"); assert g.r(0, "wCurMap") == BUILDING
+    return "back at the entrance"
 
 def timer():
     """The clocks start with the first starter, agree, survive a restart, and never go back."""
@@ -886,11 +978,11 @@ def partners_pokemon_obey():
 def tall_grass():
     """Wild Pokémon appear in area 2's grass, one can be caught, and nobody can leave the area on foot."""
     g = at_area_2(9); seen = set(); ok = {p for p in g.passable(0) if g.route(0, p)}
-    assert all(2 <= x <= 29 and 2 <= y <= 29 for x, y in ok) and all((x, y + 1) in ok for x, y in AREA_2_DOORS.values()), "the trees have a gap, or a door is blocked"
+    assert all(2 <= x <= 29 and 2 <= y <= 29 for x, y in ok) and all((x, y + 1) in ok for m, (x, y) in AREA_2_DOORS.items() if m != AREA_3), "the trees have a gap, or a door is blocked"
     [g.L.unit_write(g.p, 0, g.sym["wNumBagItems"] + k, v) for k, v in enumerate((1, 1, 9, 0xFF))] # master balls
     def hunt():
         k = 0
-        while not g.r(0, "wIsInBattle"): yield from g.walk(0, 13 + k % 4, 17); k += 1
+        while not g.r(0, "wIsInBattle"): yield from g.walk(0, 12 + k % 4, 21); k += 1
         for _ in range(400): yield
         assert g.r(0, "wIsInBattle") == 1; seen.add(g.r(0, "wEnemyMonSpecies")); assert 10 <= g.r(0, "wEnemyMonLevel") <= 16; g.shot("wild")
         yield from g.mash(0, lambda: g.r(0, "wTileMap", 14 * 20 + 16) == 0xE1) # PKMN, in the battle menu
@@ -898,7 +990,7 @@ def tall_grass():
         for _ in range(2): yield from g.tap(0, "a", 4, 60)
         n = 0
         while g.r(0, "wIsInBattle") or not g.idle(0): yield from g.tap(0, "b" if n > 3 else "a", 4, 20); n += 1
-    g.do(a=g.travel(0, 13, 17)); g.do(a=hunt()); g.frames(120); g.do(a=g.close(0)); assert g.r(0, "wPartyCount") == 2 and g.r(0, "wPartySpecies", 1) in seen, "not caught"
+    g.do(a=g.travel(0, 12, 22)); g.do(a=hunt()); g.frames(120); g.do(a=g.close(0)); assert g.r(0, "wPartyCount") == 2 and g.r(0, "wPartySpecies", 1) in seen, "not caught"
     assert g.linked() and g.min_alive > 0; return f"{len(ok)} tiles, caught {seen}"
 
 def no_room():
@@ -921,8 +1013,9 @@ def switched_on_together():
 
 TESTS = {f.__name__: (f, ()) for f in (field, pokemon_center, save_and_continue, gate, news_arrives_mid_battle, cable_pulled_mid_battle,
                                        name_selection, lobby_waits_for_partner, starter_already_taken, mismatched_saves, switched_on_together,
-                                       nobody_locked_in, finish, timer, partners_pokemon_obey, tall_grass, no_room)}
+                                       nobody_locked_in, hall_opens, gifts, boss_defeat, timer, partners_pokemon_obey, tall_grass, no_room)}
 TESTS |= {f"switcheroo_{s}": (switcheroo, (s,)) for s in range(3, 8)}
+TESTS |= {f"boss_rush_{s}": (boss_rush, (s,)) for s in range(4)}
 TESTS |= {f"playthrough_{s}": (playthrough_pair, (s,)) for s in range(6)}
 TESTS |= {f"blackout_{s}": (blackout, (s,)) for s in range(3)}
 TESTS |= {f"trade_unplugged_{s}": (trade_unplugged, (s,)) for s in range(3)}

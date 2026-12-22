@@ -1,4 +1,4 @@
-"""How often does a team win against each trainer of area 2? Usage: python3 balance.py [trials] [gym ...]"""
+"""How often does a team win against each trainer of area 2 or 3? Usage: python3 balance.py [trials] [gym ...] | trials --bosses"""
 import itertools, random, re, sys
 from concurrent.futures import ProcessPoolExecutor
 import test_link as T
@@ -45,8 +45,10 @@ def mon(name, level, rnd):
     assert len(s) == 44; return s
 
 SPOTS = dict(apprentice=((10, 3), 2), leader=((2, 3), 3), side=((6, 3), 4)) # where to stand, and the event's bit
+AREA3 = 8 # instead of a gym
 def in_front_of(gym, who):
     """A snapshot of player 1 standing in front of a trainer."""
+    if gym == AREA3: return in_front_of_boss(who)
     path = f"{OUT}/balance-{gym}-{who}.state"; g = at_center(gym)
     def onward(i): yield from g.travel(i, 9, 6); yield from g.go(i, "down", AREA_2); yield from g.visit(i, gym)
     g.do(onward(0), onward(1), limit=9000)
@@ -54,6 +56,19 @@ def in_front_of(gym, who):
     if who == "side": g.do(a=g.travel(0, 7, 9)); g.do(b=g.travel(1, 10, 3))
     if who == "apprentice": g.do(b=g.travel(1, 7, 9))
     g.do(a=g.travel(0, *SPOTS[who][0])); g.frames(60); g.snapshot(0, path); return path
+
+def in_front_of_boss(who):
+    path = f"{OUT}/balance-boss-{who}.state"; g = at_area_3(who); last = min(who, 5) - 1
+    if who > 5: # the trainer beside boss who - 5
+        k = who - 6
+        if k: beat_bosses(g, 0, 1 << k - 1); beat_bosses(g, 1, (1 << k - 1) - 1); quiet(g)
+        else: g.do(a=g.travel(0, *BOSS_SWITCH)); g.do(b=g.travel(1, *boss_spot(0)))
+        g.do(a=g.travel(0, *helper_spot(k)))
+    else:
+        if last: beat_bosses(g, 1, (1 << last) - 1); quiet(g)
+        else: g.do(b=g.travel(1, *BOSS_SWITCH))
+        g.do(a=g.travel(0, *boss_spot(last)))
+    g.frames(60); g.snapshot(0, path); return path
 
 def fight(path, gym, who, team, seed):
     rnd = random.Random(seed); g = Rig(); g.__class__ = Game; g.started = False; g.min_alive = 0
@@ -66,7 +81,8 @@ def fight(path, gym, who, team, seed):
         for j, b in enumerate(s): poke("wPartyMon1Species", k * 44 + j, b)
         for j in range(2): poke("wPartyMon1OTID", k * 44 + j, g.r(0, "wPlayerID", j))
         for j in range(11): poke("wPartyMonNicks", k * 11 + j, (0x80 + k, 0x50)[j > 0]); poke("wPartyMonOT", k * 11 + j, (0x80, 0x50)[j > 0])
-    won = lambda: g.r(0, "wEventFlags", 0x9C0 // 8 + gym) >> SPOTS[who][1] & 1; end = lambda: won() or g.r(0, "wCurMap") == BUILDING
+    if gym == AREA3: won = lambda: bosses(g, 0) >> who - 1 & 1 if who < 6 else g.r(0, "wCoopGiftsSent"); end = lambda: won() or g.pos(0)[1] == 30
+    else: won = lambda: g.r(0, "wEventFlags", 0x9C0 // 8 + gym) >> SPOTS[who][1] & 1; end = lambda: won() or g.r(0, "wCurMap") == BUILDING
     def bot():
         for _ in range(rnd.randint(1, 90)): yield
         yield from g.talk(0, "up"); yield from g.mash(0, lambda: g.r(0, "wIsInBattle")); yield from g.battle(0, end)
@@ -87,15 +103,20 @@ if "--pairs" in sys.argv: # what two players can have together after area 1, and
     TEAMS = {"+".join(short[n] for n, _ in t): t for t in ([(a, 18), (b, 17)] for a, b in
              (("CHARMANDER", "BULBASAUR"), ("BULBASAUR", "VULPIX"), ("BELLSPROUT", "VULPIX"), ("CHARMANDER", "BELLSPROUT"), ("SQUIRTLE", "BELLSPROUT"), ("CHARMANDER", "SQUIRTLE"),
               ("SQUIRTLE", "VULPIX"), ("GEODUDE", "SQUIRTLE"), ("GASTLY", "GEODUDE"), ("DROWZEE", "SQUIRTLE")))}
+if "--bosses" in sys.argv: # what a player may bring after two areas
+    TEAMS = {"starter 18": [("CHARMANDER", 18)], "2 mons": [("SQUIRTLE", 19), ("VULPIX", 17)], "Char+Geo+Bell": [("CHARMANDER", 19), ("GEODUDE", 18), ("BELLSPROUT", 17)],
+             "Squi+Pika+Vul": [("SQUIRTLE", 19), ("PIKACHU", 18), ("VULPIX", 17)], "Bulb+Drow+Pol": [("BULBASAUR", 19), ("DROWZEE", 18), ("POLIWAG", 17)], "Squi+Gast+Geo": [("SQUIRTLE", 19), ("GASTLY", 18), ("GEODUDE", 18)],
+             "4 mons": [("CHARMANDER", 20), ("PIKACHU", 18), ("GEODUDE", 18), ("DROWZEE", 18)],
+             "3 later": [("SQUIRTLE", 22), ("GEODUDE", 20), ("PIKACHU", 20)], "4 later": [("BULBASAUR", 22), ("GEODUDE", 20), ("DROWZEE", 20), ("POLIWAG", 19)]}
 if __name__ == "__main__":
-    T._build(); trials = int(sys.argv[1]) if len(sys.argv) > 1 else 5; gyms = [int(x) for x in sys.argv[2:]] or [3, 4, 5, 6, 7]
-    names = {3: "Brock", 4: "Surge", 5: "Koga", 6: "Sabrina", 7: "Lance"}; whos = ["apprentice", "leader"] if len(TEAMS) == 10 else list(SPOTS)
+    T._build(); trials = int(sys.argv[1]) if len(sys.argv) > 1 else 5; gyms = [int(x) for x in sys.argv[2:] if x[0] != "-"] or [3, 4, 5, 6, 7]
+    names = {3: "Brock", 4: "Surge", 5: "Koga", 6: "Sabrina", 7: "Lance", AREA3: "Boss"}; whos = ["apprentice", "leader"] if len(TEAMS) == 10 else list(SPOTS)
     with ProcessPoolExecutor(6) as ex:
-        spots = [(g, w) for g in gyms for w in whos]; paths = dict(zip(spots, ex.map(in_front_of, *zip(*spots))))
+        spots = [(AREA3, w) for w in [int(x) for x in sys.argv[2:] if x[0] != "-"] or range(1, 10)] if "--bosses" in sys.argv else [(g, w) for g in gyms for w in whos]; paths = dict(zip(spots, ex.map(in_front_of, *zip(*spots))))
         jobs = [(paths[s], *s, tuple(team), 1000 * k + n) for s in spots for n, team in enumerate(TEAMS.values()) for k in range(trials)]
         wins, ts = {}, []
         for (_, gym, who, team, _), r in ex.map(run, jobs, chunksize=2):
             wins.setdefault((gym, who, team), []).append(r and r[0]); ts.append(r[1] if r else 20000)
-    print(" " * 20 + " ".join(f"{n[:9]:>9}" for n in TEAMS))
-    for g, w in spots: print(f"{names[g] + ' ' + w:20}" + " ".join(f"{sum(map(bool, r)) / len(r):9.0%}" for r in (wins[g, w, tuple(t)] for t in TEAMS.values())))
+    print(" " * 20 + " ".join(f"{n[-9:]:>9}" for n in TEAMS))
+    for g, w in spots: print(f"{names[g] + ' ' + str(w):20}" + " ".join(f"{sum(map(bool, r)) / len(r):9.0%}" for r in (wins[g, w, tuple(t)] for t in TEAMS.values())))
     print(f"battles take {seconds(sorted(ts)[len(ts) // 2])} (median), {seconds(max(ts))} at most")

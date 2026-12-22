@@ -1,13 +1,13 @@
 diff --git a/constants/coop_constants.asm b/constants/coop_constants.asm
 new file mode 100644
-index 0000000..0e774c4
+index 0000000..d7cf46e
 --- /dev/null
 +++ b/constants/coop_constants.asm
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,125 @@
 +; co-op link (see engine/coop/coop_link.asm)
 +DEF COOP_SYNC1             EQU $A5
 +DEF COOP_SYNC2             EQU $3C
-+DEF COOP_VERSION           EQU $50 ; change this whenever the packet format changes
++DEF COOP_VERSION           EQU $60 ; change this whenever the packet format changes
 +DEF COOP_VERSION_MASK      EQU $f0
 +DEF COOP_ALIVE_FRAMES      EQU 90  ; link counts as down after this long without a packet
 +DEF COOP_ROLE_MIN_FRAMES   EQU 20
@@ -29,7 +29,7 @@ index 0000000..0e774c4
 +	const_def
 +	const COOP_MAP_NONE     ; 0, anywhere that doesn't show the partner
 +	const COOP_MAP_FIELD    ; 1
-+; REDS_HOUSE_1F to DIGLETTS_CAVE_ROUTE_2 must stay in the order of the map constants
++; REDS_HOUSE_1F to VIRIDIAN_FOREST_NORTH_GATE must stay in the order of the map constants
 +	const COOP_MAP_GRASS_GYM ; 2
 +	const COOP_MAP_BUILDING ; 3
 +	const COOP_MAP_FIRE_GYM ; 4
@@ -40,7 +40,8 @@ index 0000000..0e774c4
 +	const COOP_MAP_KOGA     ; 9
 +	const COOP_MAP_SABRINA  ; 10
 +	const COOP_MAP_LANCE    ; 11
-+	const COOP_MAP_AREA_2   ; 12
++	const COOP_MAP_AREA_3   ; 12
++	const COOP_MAP_AREA_2   ; 13
 +DEF NUM_COOP_MAPS EQU const_value
 +	ASSERT NUM_COOP_MAPS <= 16
 +DEF COOP_PLACE_COORD       EQU %00011111
@@ -85,6 +86,15 @@ index 0000000..0e774c4
 +;   byte 1: beat the apprentice, which opens the partner's door to the leader there
 +;   byte 2: beat the leader
 +
++; The third area. The players take turns to beat the bosses, except for the last one.
++DEF NUM_COOP_STAGES EQU 4
++DEF NUM_COOP_BOSSES EQU NUM_COOP_STAGES + 1
++DEF BIT_COOP_LAST_BOSS EQU NUM_COOP_STAGES
++; Event flags, by object number: the bosses, then the trainer in each stage's side room.
++; They replace those of Viridian Forest.
++DEF COOP_BOSS_EVENTS EQU $560
++DEF BIT_COOP_BEAT_BOSS EQU 2
++
 +; bits of wCoopDoorsShown
 +DEF BIT_COOP_GYM_DOOR        EQU 0
 +DEF BIT_COOP_APPRENTICE_DOOR EQU 1
@@ -94,7 +104,11 @@ index 0000000..0e774c4
 +
 +; wCoopNews: 0-7 the partner beat that gym's apprentice, 8-15 its leader, then:
 +DEF COOP_NEWS_GATE_OPEN EQU 16
-+DEF COOP_NEWS_FINISHED  EQU 17
++DEF COOP_NEWS_AREA_3    EQU 17 ; the way to the third area is open
++DEF COOP_NEWS_BOSS      EQU 18 ; the partner beat a boss; one for each
++DEF COOP_NEWS_FINISHED  EQU COOP_NEWS_BOSS + NUM_COOP_BOSSES
++	ASSERT COOP_NEWS_FINISHED == 23 ; the last bit of wCoopNewsShown
++DEF COOP_NEWS_GIFT      EQU 24 ; not in wCoopNewsShown
 +
 +; Each gym has a byte of event flags. The first three must be the object numbers.
 +DEF COOP_GYM_EVENTS EQU $9C0
@@ -116,10 +130,10 @@ index 0000000..0e774c4
 +DEF COOP_MON_LEVEL        EQU 15 ; of starters and the first area's rewards
 +DEF COOP_AREA_2_MON_LEVEL EQU 17
 diff --git a/constants/event_constants.asm b/constants/event_constants.asm
-index 7f4213f..8c50ced 100644
+index 7f4213f..027bb69 100644
 --- a/constants/event_constants.asm
 +++ b/constants/event_constants.asm
-@@ -772,6 +772,21 @@ DEF INDIGO_PLATEAU_EVENTS_END EQU const_value - 1
+@@ -772,6 +772,27 @@ DEF INDIGO_PLATEAU_EVENTS_END EQU const_value - 1
  	const_skip 8
  	const EVENT_BEAT_ARTICUNO
  
@@ -130,6 +144,12 @@ index 7f4213f..8c50ced 100644
 +	DEF EVENT_BEAT_\1_SIDE       EQU COOP_GYM_EVENTS + COOP_GYM_\1 * 8 + BIT_COOP_BEAT_SIDE
 +ENDM
 +	coop_gym_events GRASS
++FOR n, 1, NUM_COOP_BOSSES + 1
++	DEF EVENT_BEAT_COOP_BOSS_{d:n} EQU COOP_BOSS_EVENTS + BIT_COOP_BEAT_BOSS + n - 1
++ENDR
++FOR n, 1, NUM_COOP_STAGES + 1
++	DEF EVENT_BEAT_COOP_HELPER_{d:n} EQU COOP_BOSS_EVENTS + BIT_COOP_BEAT_BOSS + NUM_COOP_BOSSES + n - 1
++ENDR
 +	coop_gym_events FIRE
 +	coop_gym_events WATER
 +	coop_gym_events BROCK
@@ -142,7 +162,7 @@ index 7f4213f..8c50ced 100644
  	const_next $A00
  DEF NUM_EVENTS EQU const_value
 diff --git a/constants/map_constants.asm b/constants/map_constants.asm
-index fe0bd9f..14f452c 100644
+index fe0bd9f..170eb7e 100644
 --- a/constants/map_constants.asm
 +++ b/constants/map_constants.asm
 @@ -23,7 +23,7 @@ ENDM
@@ -163,7 +183,7 @@ index fe0bd9f..14f452c 100644
  	map_const INDIGO_PLATEAU,                10,  9 ; $09
  	map_const SAFFRON_CITY,                  20, 18 ; $0A
  DEF NUM_CITY_MAPS EQU const_value
-@@ -66,20 +66,20 @@ DEF FIRST_ROUTE_MAP EQU const_value
+@@ -66,21 +66,21 @@ DEF FIRST_ROUTE_MAP EQU const_value
  	map_const ROUTE_25,                      30,  9 ; $24
  
  DEF FIRST_INDOOR_MAP EQU const_value
@@ -189,10 +209,12 @@ index fe0bd9f..14f452c 100644
  	end_indoor_group VIRIDIAN_CITY
  
 -	map_const DIGLETTS_CAVE_ROUTE_2,          4,  4 ; $2E
+-	map_const VIRIDIAN_FOREST_NORTH_GATE,     5,  4 ; $2F
 +	map_const DIGLETTS_CAVE_ROUTE_2,           7,  8 ; $2E
- 	map_const VIRIDIAN_FOREST_NORTH_GATE,     5,  4 ; $2F
++	map_const VIRIDIAN_FOREST_NORTH_GATE,     7, 16 ; $2F
  	map_const ROUTE_2_TRADE_HOUSE,            4,  4 ; $30
  	map_const ROUTE_2_GATE,                   5,  4 ; $31
+ 	map_const VIRIDIAN_FOREST_SOUTH_GATE,     5,  4 ; $32
 diff --git a/data/events/hidden_events.asm b/data/events/hidden_events.asm
 index 89c7492..110e9bc 100644
 --- a/data/events/hidden_events.asm
@@ -291,6 +313,14 @@ index 898fb01..7bfee9c 100644
 -	map_header RedsHouse2F, REDS_HOUSE_2F, REDS_HOUSE_2
 +	map_header RedsHouse2F, REDS_HOUSE_2F, GYM
  	end_map_header
+diff --git a/data/maps/headers/ViridianForestNorthGate.asm b/data/maps/headers/ViridianForestNorthGate.asm
+index 16276fd..da13741 100644
+--- a/data/maps/headers/ViridianForestNorthGate.asm
++++ b/data/maps/headers/ViridianForestNorthGate.asm
+@@ -1,2 +1,2 @@
+-	map_header ViridianForestNorthGate, VIRIDIAN_FOREST_NORTH_GATE, FOREST_GATE
++	map_header ViridianForestNorthGate, VIRIDIAN_FOREST_NORTH_GATE, GYM
+ 	end_map_header
 diff --git a/data/maps/headers/ViridianMart.asm b/data/maps/headers/ViridianMart.asm
 index dbfb821..d2ee62a 100644
 --- a/data/maps/headers/ViridianMart.asm
@@ -351,15 +381,18 @@ index d356506..ecd098d 100644
  
  	def_warps_to BLUES_HOUSE
 diff --git a/data/maps/objects/CinnabarIsland.asm b/data/maps/objects/CinnabarIsland.asm
-index 739d5d7..7dcc3f7 100644
+index 739d5d7..75ca30d 100644
 --- a/data/maps/objects/CinnabarIsland.asm
 +++ b/data/maps/objects/CinnabarIsland.asm
-@@ -1,26 +1,27 @@
+@@ -1,26 +1,33 @@
 +; The second area: five gyms and some tall grass. It replaces Cinnabar Island.
  	object_const_def
 -	const_export CINNABARISLAND_GIRL
 -	const_export CINNABARISLAND_GAMBLER
 +	const_export COOPAREA2_PARTNER
++	const_export COOPAREA2_GUARD
++
++DEF COOPAREA2_GUARD_X EQU 18
  
  CinnabarIsland_Object:
 -	db $43 ; border block
@@ -377,6 +410,7 @@ index 739d5d7..7dcc3f7 100644
 +	warp_event 28,  5, VIRIDIAN_NICKNAME_HOUSE, 1
 +	warp_event  8, 17, VIRIDIAN_GYM, 1
 +	warp_event 28, 17, DIGLETTS_CAVE_ROUTE_2, 1
++	warp_event 18, 17, VIRIDIAN_FOREST_NORTH_GATE, 1
  
  	def_bg_events
 -	bg_event  9,  5, TEXT_CINNABARISLAND_SIGN
@@ -390,11 +424,13 @@ index 739d5d7..7dcc3f7 100644
 +	bg_event 23,  5, TEXT_COOPAREA2_KOGA_SIGN
 +	bg_event  3, 17, TEXT_COOPAREA2_SABRINA_SIGN
 +	bg_event 23, 17, TEXT_COOPAREA2_LANCE_SIGN
++	bg_event 13, 17, TEXT_COOPAREA2_HALL_SIGN
  
  	def_object_events
 -	object_event 12,  5, SPRITE_GIRL, WALK, LEFT_RIGHT, TEXT_CINNABARISLAND_GIRL
 -	object_event 14,  6, SPRITE_GAMBLER, STAY, NONE, TEXT_CINNABARISLAND_GAMBLER
 +	object_event 15, 26, SPRITE_BLUE, STAY, DOWN, TEXT_COOPAREA2_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event COOPAREA2_GUARD_X, 18, SPRITE_COOLTRAINER_M, STAY, DOWN, TEXT_COOPAREA2_GUARD
  
  	def_warps_to CINNABAR_ISLAND
 diff --git a/data/maps/objects/DiglettsCaveRoute2.asm b/data/maps/objects/DiglettsCaveRoute2.asm
@@ -598,6 +634,56 @@ index 4a193d3..e4a598a 100644
 +	object_event  8, COOPSTART_BALL_Y, SPRITE_POKE_BALL, STAY, NONE, TEXT_COOPSTART_BALL_3
  
  	def_warps_to REDS_HOUSE_2F
+diff --git a/data/maps/objects/ViridianForestNorthGate.asm b/data/maps/objects/ViridianForestNorthGate.asm
+index ad4b9ba..555ccde 100644
+--- a/data/maps/objects/ViridianForestNorthGate.asm
++++ b/data/maps/objects/ViridianForestNorthGate.asm
+@@ -1,20 +1,36 @@
++; The third area: four bosses in a row, then the last one. The player who may fight a boss
++; goes into the room on its left, and the other one into the room on its right.
+ 	object_const_def
+-	const_export VIRIDIANFORESTNORTHGATE_SUPER_NERD
+-	const_export VIRIDIANFORESTNORTHGATE_GRAMPS
++	const_export COOPAREA3_PARTNER
++	const_export COOPAREA3_BOSS_1
++	const_export COOPAREA3_BOSS_2
++	const_export COOPAREA3_BOSS_3
++	const_export COOPAREA3_BOSS_4
++	const_export COOPAREA3_BOSS_5
++	const_export COOPAREA3_HELPER_1
++	const_export COOPAREA3_HELPER_2
++	const_export COOPAREA3_HELPER_3
++	const_export COOPAREA3_HELPER_4
+ 
+ ViridianForestNorthGate_Object:
+-	db $a ; border block
++	db $3 ; border block
+ 
+ 	def_warp_events
+-	warp_event  4,  0, LAST_MAP, 2
+-	warp_event  5,  0, LAST_MAP, 2
+-	warp_event  4,  7, VIRIDIAN_FOREST, 1
+-	warp_event  5,  7, VIRIDIAN_FOREST, 1
++	warp_event  6, 31, CINNABAR_ISLAND, 7
++	warp_event  7, 31, CINNABAR_ISLAND, 7
+ 
+ 	def_bg_events
+ 
+ 	def_object_events
+-	object_event  3,  2, SPRITE_SUPER_NERD, STAY, NONE, TEXT_VIRIDIANFORESTNORTHGATE_SUPER_NERD
+-	object_event  2,  5, SPRITE_GRAMPS, STAY, NONE, TEXT_VIRIDIANFORESTNORTHGATE_GRAMPS
++	object_event  6, 30, SPRITE_BLUE, STAY, DOWN, TEXT_COOPAREA3_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event  2, 26, SPRITE_LORELEI, STAY, DOWN, TEXT_COOPAREA3_BOSS_1, OPP_LORELEI, 2
++	object_event  2, 18, SPRITE_BRUNO, STAY, DOWN, TEXT_COOPAREA3_BOSS_2, OPP_BRUNO, 2
++	object_event  2, 10, SPRITE_AGATHA, STAY, DOWN, TEXT_COOPAREA3_BOSS_3, OPP_AGATHA, 2
++	object_event  2,  2, SPRITE_GIOVANNI, STAY, DOWN, TEXT_COOPAREA3_BOSS_4, OPP_GIOVANNI, 4
++	object_event  6,  2, SPRITE_OAK, STAY, DOWN, TEXT_COOPAREA3_BOSS_5, OPP_PROF_OAK, 4
++	object_event 10, 26, SPRITE_COOLTRAINER_M, STAY, DOWN, TEXT_COOPAREA3_HELPER_1, OPP_COOLTRAINER_M, 11
++	object_event 10, 18, SPRITE_COOLTRAINER_M, STAY, DOWN, TEXT_COOPAREA3_HELPER_2, OPP_COOLTRAINER_M, 12
++	object_event 10, 10, SPRITE_COOLTRAINER_M, STAY, DOWN, TEXT_COOPAREA3_HELPER_3, OPP_COOLTRAINER_M, 13
++	object_event 10,  2, SPRITE_COOLTRAINER_M, STAY, DOWN, TEXT_COOPAREA3_HELPER_4, OPP_COOLTRAINER_M, 14
+ 
+ 	def_warps_to VIRIDIAN_FOREST_NORTH_GATE
 diff --git a/data/maps/objects/ViridianGym.asm b/data/maps/objects/ViridianGym.asm
 index 87d2ef9..fb040a6 100644
 --- a/data/maps/objects/ViridianGym.asm
@@ -802,7 +888,7 @@ index 7e1c386..bd3380b 100644
  
  	def_warps_to VIRIDIAN_SCHOOL_HOUSE
 diff --git a/data/maps/songs.asm b/data/maps/songs.asm
-index bb62b55..d224fe2 100644
+index bb62b55..4ee792d 100644
 --- a/data/maps/songs.asm
 +++ b/data/maps/songs.asm
 @@ -8,7 +8,7 @@ MapSongBanks::
@@ -814,7 +900,7 @@ index bb62b55..d224fe2 100644
  	db MUSIC_INDIGO_PLATEAU, BANK(Music_IndigoPlateau) ; INDIGO_PLATEAU
  	db MUSIC_CITIES1, BANK(Music_Cities1) ; SAFFRON_CITY
  	db MUSIC_CITIES1, BANK(Music_Cities1) ; UNUSED_MAP_0B
-@@ -37,16 +37,16 @@ MapSongBanks::
+@@ -37,17 +37,17 @@ MapSongBanks::
  	db MUSIC_INDIGO_PLATEAU, BANK(Music_IndigoPlateau) ; ROUTE_23
  	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_24
  	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_25
@@ -835,15 +921,17 @@ index bb62b55..d224fe2 100644
 +	db MUSIC_GYM, BANK(Music_Gym) ; VIRIDIAN_NICKNAME_HOUSE
  	db MUSIC_GYM, BANK(Music_Gym) ; VIRIDIAN_GYM
 -	db MUSIC_DUNGEON2, BANK(Music_Dungeon2) ; DIGLETTS_CAVE_ROUTE_2
+-	db MUSIC_CITIES1, BANK(Music_Cities1) ; VIRIDIAN_FOREST_NORTH_GATE
 +	db MUSIC_GYM, BANK(Music_Gym) ; DIGLETTS_CAVE_ROUTE_2
- 	db MUSIC_CITIES1, BANK(Music_Cities1) ; VIRIDIAN_FOREST_NORTH_GATE
++	db MUSIC_INDIGO_PLATEAU, BANK(Music_IndigoPlateau) ; VIRIDIAN_FOREST_NORTH_GATE
  	db MUSIC_CITIES1, BANK(Music_Cities1) ; ROUTE_2_TRADE_HOUSE
  	db MUSIC_CITIES1, BANK(Music_Cities1) ; ROUTE_2_GATE
+ 	db MUSIC_CITIES1, BANK(Music_Cities1) ; VIRIDIAN_FOREST_SOUTH_GATE
 diff --git a/data/maps/special_warps.asm b/data/maps/special_warps.asm
-index 28cdbf6..d0b7b28 100644
+index 28cdbf6..17d1e8e 100644
 --- a/data/maps/special_warps.asm
 +++ b/data/maps/special_warps.asm
-@@ -44,8 +44,8 @@ MACRO special_warp_spec
+@@ -44,8 +44,10 @@ MACRO special_warp_spec
  	db \4
  ENDM
  
@@ -851,6 +939,8 @@ index 28cdbf6..d0b7b28 100644
 -	special_warp_spec REDS_HOUSE_2F, 3, 6, REDS_HOUSE_2
 +NewGameWarp: ; the co-op lobby
 +	special_warp_spec REDS_HOUSE_2F, 4, 3, GYM
++CoopArea3Warp:
++	special_warp_spec VIRIDIAN_FOREST_NORTH_GATE, 6, 30, GYM
  TradeCenterPlayerWarp:
  	special_warp_spec TRADE_CENTER,  3, 4, CLUB
  TradeCenterFriendWarp:
@@ -905,7 +995,7 @@ index 90f9e68..5f6eac7 100644
  	toggleable_objects_for MUSEUM_1F
  	toggle_object_state MUSEUM1F_OLD_AMBER, ON
 diff --git a/data/trainers/parties.asm b/data/trainers/parties.asm
-index fd5d6a3..822c0e2 100644
+index fd5d6a3..11519af 100644
 --- a/data/trainers/parties.asm
 +++ b/data/trainers/parties.asm
 @@ -79,6 +79,8 @@ YoungsterData:
@@ -997,7 +1087,25 @@ index fd5d6a3..822c0e2 100644
  
  BirdKeeperData:
  ; Route 13
-@@ -603,6 +623,8 @@ RocketData:
+@@ -502,6 +522,8 @@ ProfOakData:
+ 	db $FF, 66, TAUROS, 67, EXEGGUTOR, 68, ARCANINE, 69, BLASTOISE, 70, GYARADOS, 0
+ 	db $FF, 66, TAUROS, 67, EXEGGUTOR, 68, ARCANINE, 69, VENUSAUR, 70, GYARADOS, 0
+ 	db $FF, 66, TAUROS, 67, EXEGGUTOR, 68, ARCANINE, 69, CHARIZARD, 70, GYARADOS, 0
++; Co-op gyms
++	db $FF, 18, PIDGEOTTO, 18, GROWLITHE, 18, STARYU, 19, TAUROS, 0
+ 
+ ChiefData:
+ ; none
+@@ -540,6 +562,8 @@ GiovanniData:
+ 	db $FF, 37, NIDORINO, 35, KANGASKHAN, 37, RHYHORN, 41, NIDOQUEEN, 0
+ ; Viridian Gym
+ 	db $FF, 45, RHYHORN, 42, DUGTRIO, 44, NIDOQUEEN, 45, NIDOKING, 50, RHYDON, 0
++; Co-op gyms
++	db $FF, 21, SANDSHREW, 21, RHYHORN, 22, NIDORINO, 0
+ 
+ RocketData:
+ ; Mt. Moon B2F
+@@ -603,6 +627,8 @@ RocketData:
  ; Silph Co. 11F
  	db 25, RATTATA, RATTATA, ZUBAT, RATTATA, EKANS, 0
  	db 32, CUBONE, DROWZEE, MAROWAK, 0
@@ -1006,7 +1114,19 @@ index fd5d6a3..822c0e2 100644
  
  CooltrainerMData:
  ; Viridian Gym
-@@ -636,30 +658,46 @@ CooltrainerFData:
+@@ -621,6 +647,11 @@ CooltrainerMData:
+ ; Viridian Gym
+ 	db 39, SANDSLASH, DUGTRIO, 0
+ 	db 43, RHYHORN, 0
++; Co-op gyms
++	db 17, NIDORAN_M, SPEAROW, 0
++	db 18, KOFFING, GROWLITHE, 0
++	db 19, PSYDUCK, MAGNEMITE, 0
++	db 19, ODDISH, EEVEE, MACHOP, 0
+ 
+ CooltrainerFData:
+ ; Celadon Gym
+@@ -636,30 +667,48 @@ CooltrainerFData:
  	db 45, IVYSAUR, VENUSAUR, 0
  	db 45, NIDORINA, NIDOQUEEN, 0
  	db 43, PERSIAN, NINETALES, RAICHU, 0
@@ -1015,6 +1135,8 @@ index fd5d6a3..822c0e2 100644
  
  BrunoData:
  	db $FF, 53, ONIX, 55, HITMONCHAN, 55, HITMONLEE, 56, ONIX, 58, MACHAMP, 0
++; Co-op gyms
++	db $FF, 20, MANKEY, 20, ONIX, 21, MACHOP, 0
  
  BrockData:
  	db $FF, 12, GEODUDE, 14, ONIX, 0
@@ -1053,7 +1175,16 @@ index fd5d6a3..822c0e2 100644
  
  GentlemanData:
  ; SS Anne 1F Rooms
-@@ -736,9 +774,13 @@ ChannelerData:
+@@ -697,6 +746,8 @@ Rival3Data:
+ 
+ LoreleiData:
+ 	db $FF, 54, DEWGONG, 53, CLOYSTER, 54, SLOWBRO, 56, JYNX, 56, LAPRAS, 0
++; Co-op gyms
++	db $FF, 20, SEEL, 20, SHELLDER, 21, JYNX, 0
+ 
+ ChannelerData:
+ ; Unused
+@@ -736,9 +787,15 @@ ChannelerData:
  	db 34, GASTLY, HAUNTER, 0
  	db 38, HAUNTER, 0
  	db 33, GASTLY, GASTLY, HAUNTER, 0
@@ -1062,6 +1193,8 @@ index fd5d6a3..822c0e2 100644
  
  AgathaData:
  	db $FF, 56, GENGAR, 56, GOLBAT, 55, HAUNTER, 58, ARBOK, 60, GENGAR, 0
++; Co-op gyms
++	db $FF, 21, GASTLY, 21, EKANS, 22, HAUNTER, 0
  
  LanceData:
  	db $FF, 58, GYARADOS, 56, DRAGONAIR, 56, DRAGONAIR, 60, AERODACTYL, 62, DRAGONITE, 0
@@ -1112,10 +1245,18 @@ index 0000000..ae3df6e
 +	def_water_wildmons 0 ; encounter rate
 +	end_water_wildmons
 diff --git a/engine/battle/core.asm b/engine/battle/core.asm
-index 3209147..4b0c9c3 100644
+index 3209147..494b595 100644
 --- a/engine/battle/core.asm
 +++ b/engine/battle/core.asm
-@@ -3830,6 +3830,10 @@ OHKOText:
+@@ -2004,6 +2004,7 @@ DisplayBattleMenu::
+ 	and a
+ 	jr nz, .nonstandardbattle
+ 	call DrawHUDsAndHPBars
++	callfar CoopTakeGiftsInBattle
+ 	call PrintEmptyString
+ 	call SaveScreenTilesToBuffer1
+ .nonstandardbattle
+@@ -3830,6 +3831,10 @@ OHKOText:
  CheckForDisobedience:
  	xor a
  	ld [wMonIsDisobedient], a
@@ -1128,10 +1269,10 @@ index 3209147..4b0c9c3 100644
  	jr nz, .checkIfMonIsTraded
 diff --git a/engine/coop/coop_link.asm b/engine/coop/coop_link.asm
 new file mode 100644
-index 0000000..0812510
+index 0000000..4fe17ae
 --- /dev/null
 +++ b/engine/coop/coop_link.asm
-@@ -0,0 +1,441 @@
+@@ -0,0 +1,452 @@
 +; Background co-op link.
 +;
 +; Both Game Boys run the same ROM. Each one repeats its complete co-op progress
@@ -1144,19 +1285,22 @@ index 0000000..0812510
 +; The clock master sends one byte per frame from VBlank. The clock slave only
 +; re-arms its port, from the serial interrupt.
 +;
-+; Packet: SYNC1, SYNC2, status, flags (2 bytes), picks, time (2), place (2), check
++; Packet: SYNC1, SYNC2, status, flags (2 bytes), bosses, gifts, picks, time (2),
++;         place (2), check
 +;   status = COOP_VERSION | COOP_STATUS_BITS
 +;   flags  = trainers the sender has beaten, see constants/coop_constants.asm
++;   bosses = the same for the third area, a bit for each
++;   gifts  = how many items the sender has won for the receiver so far
 +;   picks  = starter claims, see constants/coop_constants.asm
 +;   time   = the sender's clock: minutes and seconds, in BCD
 +;   place  = where the sender stands
 +;   check  = ~(all of the above, XORed)
-+; Status, flags and picks must be identical in two packets in a row before they are
++; Everything from status to picks must be identical in two packets in a row before they are
 +; accepted, because accepting a corrupt packet would permanently open a door. The time
 +; must also arrive twice, as the clocks never go back to an earlier one. The
 +; place is used at once: a wrong one only misplaces the partner for a moment.
 +
-+DEF COOP_PACKET_DATA EQU 8 ; bytes from status up to the check byte
++DEF COOP_PACKET_DATA EQU 10 ; bytes from status up to the check byte
 +
 +; Called every frame from VBlank, with interrupts disabled.
 +CoopLink_VBlank::
@@ -1329,6 +1473,10 @@ index 0000000..0812510
 +	ld [wCoopPartnerLive], a
 +	ld a, [wCoopRxFlags + 1]
 +	ld [wCoopPartnerLive + 1], a
++	ld a, [wCoopRxBosses]
++	ld [wCoopPartnerLiveBosses], a
++	ld a, [wCoopRxGifts]
++	ld [wCoopPartnerGifts], a
 +	ld a, [wCoopRxPicks]
 +	ld [wCoopPartnerPicks], a
 +
@@ -1377,7 +1525,7 @@ index 0000000..0812510
 +	and a
 +	ret
 +
-+; The shared clock starts with the first starter, and stops when area 2 is finished.
++; The shared clock starts with the first starter, and stops when both have beaten the last boss.
 +CoopTimer_Tick:
 +	ld a, [wCoopActive]
 +	and a
@@ -1455,6 +1603,10 @@ index 0000000..0812510
 +	ld [wCoopTxFlags], a
 +	ld a, [wCoopMyFlags + 1]
 +	ld [wCoopTxFlags + 1], a
++	ld a, [wCoopMyBosses]
++	ld [wCoopTxBosses], a
++	ld a, [wCoopGiftsSent]
++	ld [wCoopTxGifts], a
 +	ld a, [wCoopTime]
 +	ld [wCoopTxTime], a
 +	ld a, [wCoopTime + 1]
@@ -1889,10 +2041,10 @@ index 0000000..fafcc77
 +	done
 diff --git a/engine/coop/map_scripts.asm b/engine/coop/map_scripts.asm
 new file mode 100644
-index 0000000..df1e1c5
+index 0000000..1c5c6a1
 --- /dev/null
 +++ b/engine/coop/map_scripts.asm
-@@ -0,0 +1,384 @@
+@@ -0,0 +1,540 @@
 +; Routines shared by the co-op maps, which are all in this bank.
 +
 +DEF COOP_DOOR_CLOSED_BLOCK EQU $24
@@ -1958,9 +2110,21 @@ index 0000000..df1e1c5
 +	ld a, [wCoopPartnerLive + 1]
 +	or [hl]
 +	ld [hl], a
-+	call CoopCheckFinished
-+	sbc a ; -1 if not finished
-+	inc a
++	ld a, [wEventFlags + COOP_BOSS_EVENTS / 8]
++REPT BIT_COOP_BEAT_BOSS
++	srl a
++ENDR
++	and (1 << NUM_COOP_BOSSES) - 1
++	ld [wCoopMyBosses], a
++	ld b, a
++	ld hl, wCoopPartnerBosses
++	ld a, [wCoopPartnerLiveBosses]
++	or [hl]
++	ld [hl], a
++	and b
++	swap a
++	ASSERT BIT_COOP_LAST_BOSS == 4
++	and 1
 +	ld [wCoopFinished], a
 +	ret
 +
@@ -1985,8 +2149,8 @@ index 0000000..df1e1c5
 +	lb bc, COOP_AREA_1_GYMS, COOP_GYMS_NEEDED
 +	jr CoopCheckGyms
 +
-+; The same for the second area.
-+CoopCheckFinished:
++; The same for the second area, which opens the third.
++CoopCheckArea3:
 +	lb bc, COOP_AREA_2_GYMS, COOP_AREA_2_GYMS_NEEDED
 +
 +; Return c if fewer than c of the gyms in b have been beaten.
@@ -2012,6 +2176,11 @@ index 0000000..df1e1c5
 +; Tell the player what the partner has achieved since the last time.
 +; d = this map's text ID for CoopNewsText
 +CoopCheckNews:
++	push de
++	call CoopTakeGift
++	pop de
++	ld a, COOP_NEWS_GIFT
++	jr c, .display
 +	ld e, 0
 +	ld hl, wCoopNewsShown
 +	ld a, [hli]
@@ -2033,10 +2202,27 @@ index 0000000..df1e1c5
 +	ld e, COOP_NEWS_GATE_OPEN
 +	jr nc, .announce
 +.gateShown
++	bit COOP_NEWS_AREA_3 % 8, [hl]
++	jr nz, .area3Shown
++	call CoopCheckArea3
++	ld e, COOP_NEWS_AREA_3
++	jr nc, .announce
++.area3Shown
++	ld a, [hl]
++	cpl
++	ld b, a
++	ld a, [wCoopPartnerBosses]
++REPT COOP_NEWS_BOSS % 8
++	add a
++ENDR
++	and b
++	ld e, COOP_NEWS_BOSS - COOP_NEWS_BOSS % 8
++	jr nz, .progress
 +	bit COOP_NEWS_FINISHED % 8, [hl]
 +	ret nz
-+	call CoopCheckFinished
-+	ret c
++	ld a, [wCoopFinished]
++	and a
++	ret z
 +	ld e, COOP_NEWS_FINISHED
 +	jr .announce
 +.progress
@@ -2063,13 +2249,19 @@ index 0000000..df1e1c5
 +	jr nz, .shift
 +	or [hl]
 +	ld [hl], a
++	jr .displayNews
++.display
++	ld [wCoopNews], a
++.displayNews
 +	ld a, d
 +	ldh [hTextID], a
 +	jp DisplayTextID
 +
 +CoopNewsText:
 +	text_asm
-+	call CoopGetTimeString
++	ld a, [wCoopNews]
++	cp COOP_NEWS_GIFT
++	call nz, CoopGetTimeString ; a gift's name is there already
 +	ld a, [wCoopNews]
 +	add a
 +	ld c, a
@@ -2089,8 +2281,11 @@ index 0000000..df1e1c5
 +	dw CoopNewsText3, CoopNewsText4, CoopNewsText5
 +	dw CoopNewsBrock2, CoopNewsSurge2, CoopNewsKoga2, CoopNewsSabrina2, CoopNewsLance2
 +	dw CoopNewsGateText
++	dw CoopNewsArea3Text
++	dw CoopNewsBoss1, CoopNewsBoss2, CoopNewsBoss3, CoopNewsBoss4, CoopNewsBoss5
 +	dw CoopNewsFinishedText
-+	assert_table_length COOP_NEWS_FINISHED + 1
++	dw CoopNewsGiftText
++	assert_table_length COOP_NEWS_GIFT + 1
 +
 +; Write the clock to wStringBuffer.
 +CoopGetTimeString:
@@ -2135,6 +2330,35 @@ index 0000000..df1e1c5
 +	coop_news_texts Koga, KOGA
 +	coop_news_texts Sabrina, SABRINA
 +	coop_news_texts Lance, LANCE
++
++MACRO coop_boss_news ; number, name
++CoopNewsBoss\1:
++	text "Your partner beat"
++	line "\2!"
++	done
++ENDM
++
++	coop_boss_news 1, LORELEI
++	coop_boss_news 2, BRUNO
++	coop_boss_news 3, AGATHA
++	coop_boss_news 4, GIOVANNI
++	coop_boss_news 5, PROF.OAK
++
++CoopNewsArea3Text:
++	text "You two have"
++	line "beaten 3 GYMs!"
++
++	para "The hall between"
++	line "them is open now."
++	done
++
++CoopNewsGiftText:
++	text "Your partner sent"
++	line "@"
++	text_ram wStringBuffer
++	text "!@"
++	sound_get_item_1
++	text_end
 +
 +CoopNewsFinishedText:
 +	text "You two did it!"
@@ -2203,6 +2427,69 @@ index 0000000..df1e1c5
 +	text "It's your partner!"
 +	done
 +
++; Items won in the third area go to the partner. Both sides only count them, so that none
++; get lost or arrive twice: which item it is depends on its number.
++
++; Return the item that gift number a is.
++CoopGetGiftItem:
++	and %11
++	ld c, a
++	ld b, 0
++	ld hl, .Items
++	add hl, bc
++	ld a, [hl]
++	ret
++.Items:
++	db SUPER_POTION
++	db REVIVE
++	db SUPER_POTION
++	db FULL_HEAL
++
++; Put one item that the partner sent into the bag. Returns carry and its name in
++; wStringBuffer if there was one. It waits for as long as the bag is full.
++CoopTakeGift:
++	call CoopPartnerReady
++	ret z
++	ld hl, wCoopGiftsReceived
++	ld a, [wCoopPartnerGifts]
++	cp [hl]
++	ret z
++	jr nc, .take
++	ld [hl], a ; the partner went back to an older save
++	and a
++	ret
++.take
++	ld a, [hl]
++	call CoopGetGiftItem
++	ld b, a
++	ld c, 1
++	call GiveItem
++	ret nc
++	ld hl, wCoopGiftsReceived
++	inc [hl]
++	ret
++
++; Called at the start of each turn in battle.
++CoopTakeGiftsInBattle::
++	ld a, [wCurPartySpecies] ; also wCurItem
++	push af
++.loop
++	call CoopTakeGift
++	jr nc, .done
++	ld hl, .GiftText
++	call PrintText
++	jr .loop
++.done
++	pop af
++	ld [wCurPartySpecies], a
++	ret
++.GiftText:
++	text "Your partner sent"
++	line "@"
++	text_ram wStringBuffer
++	text "!"
++	prompt
++
 +; Add Pokémon a, at level c, to the party, without asking for a nickname.
 +; Leaves its name in wNameBuffer.
 +CoopGiveMon:
@@ -2233,37 +2520,53 @@ index 0000000..df1e1c5
 +; Show the doors in b as open, and the others in table hl as closed. Returns the
 +; doors that changed in a, or 0 if the map was only just loaded.
 +CoopUpdateDoors:
++	ld de, wCoopDoorsShown
++; The same, with the doors that are shown as open in [de].
++CoopUpdateDoorsIn:
 +	push hl
 +	ld hl, wCurrentMapScriptFlags
 +	bit BIT_CUR_MAP_LOADED_1, [hl]
 +	res BIT_CUR_MAP_LOADED_1, [hl]
 +	pop hl
-+	ld a, 0
-+	jr nz, .show
-+	ld a, [wCoopDoorsShown]
++	jr nz, .loaded
++	ld a, [de]
 +	xor b
 +	ret z
++	ld c, a
 +	push af
 +	push bc
++	push de
++	push hl
 +	ld a, SFX_GO_INSIDE
 +	call PlaySound
++	pop hl
++	pop de
 +	pop bc
-+	pop af
-+.show
-+	push af ; the doors that changed
++	jr .show
++.loaded
++	ld c, $ff
++	xor a
++	push af
++.show ; b = the open doors, c = the doors to redraw
 +	ld a, b
-+	ld [wCoopDoorsShown], a
++	ld [de], a
 +.loop
 +	ld a, [hli]
 +	and a
 +	jr z, .done
++	ld e, a
++	and c
++	jr z, .skip
++	push bc
++	ld a, e
++	and b
 +	ld d, a
 +	ld a, [hli]
 +	ld b, a
 +	ld a, [hli]
 +	ld c, a
-+	ld a, [wCoopDoorsShown]
-+	and d
++	ld a, d
++	and a
 +	ld a, [hli]
 +	jr nz, .gotBlock
 +	ld a, COOP_DOOR_CLOSED_BLOCK
@@ -2272,11 +2575,16 @@ index 0000000..df1e1c5
 +	push hl
 +	predef ReplaceTileBlock
 +	pop hl
++	pop bc
++	jr .loop
++.skip
++	inc hl
++	inc hl
++	inc hl
 +	jr .loop
 +.done
 +	pop af
 +	ret
-+
 diff --git a/engine/coop/partner_sprite.asm b/engine/coop/partner_sprite.asm
 new file mode 100644
 index 0000000..9be24e5
@@ -2787,17 +3095,24 @@ index 57c2d4d..0e85bfd 100644
  	ret c ; return if the map is an outside map (already handled by above call)
  ; if the map is an inside map (i.e. mapID >= FIRST_INDOOR_MAP)
 diff --git a/engine/overworld/special_warps.asm b/engine/overworld/special_warps.asm
-index b20d490..add2b0d 100644
+index b20d490..fa77d6e 100644
 --- a/engine/overworld/special_warps.asm
 +++ b/engine/overworld/special_warps.asm
-@@ -48,12 +48,18 @@ LoadSpecialWarpData:
+@@ -48,12 +48,25 @@ LoadSpecialWarpData:
  	ld hl, ColosseumFriendWarp
  	jr .copyWarpData
  .notColosseum
-+; co-op: new games, continues and blackouts all lead to the lobby
++; co-op: new games, continues and blackouts all lead to the lobby, except that losing in
++; the third area leads back to its entrance
 +	ld hl, wStatusFlags6
++	bit BIT_ESCAPE_WARP, [hl] ; blackout?
 +	res BIT_ESCAPE_WARP, [hl]
-+	jr .newGameWarp
++	jr z, .newGameWarp
++	ld a, [wCurMap]
++	cp VIRIDIAN_FOREST_NORTH_GATE
++	jr nz, .newGameWarp
++	ld hl, CoopArea3Warp
++	jr .copyWarpData
 +.unusedWarps
  	ld a, [wStatusFlags6]
  	bit BIT_DEBUG_MODE, a
@@ -2967,7 +3282,7 @@ index 1b454a5..94c33dc 100644
  VRAM
 diff --git a/macros/coop.asm b/macros/coop.asm
 new file mode 100644
-index 0000000..b176d83
+index 0000000..6f08f9d
 --- /dev/null
 +++ b/macros/coop.asm
 @@ -0,0 +1,23 @@
@@ -2984,9 +3299,9 @@ index 0000000..b176d83
 +	jr z, .got_coop_map\@
 +	ld a, [wCurMap]
 +	sub REDS_HOUSE_1F
-+	cp DIGLETTS_CAVE_ROUTE_2 - REDS_HOUSE_1F + 1
++	cp VIRIDIAN_FOREST_NORTH_GATE - REDS_HOUSE_1F + 1
 +	jr nc, .no_coop_map\@
-+	ASSERT DIGLETTS_CAVE_ROUTE_2 - REDS_HOUSE_1F == COOP_MAP_LANCE - COOP_MAP_GRASS_GYM
++	ASSERT VIRIDIAN_FOREST_NORTH_GATE - REDS_HOUSE_1F == COOP_MAP_AREA_3 - COOP_MAP_GRASS_GYM
 +	add COOP_MAP_GRASS_GYM
 +	jr .got_coop_map\@
 +.no_coop_map\@
@@ -3025,7 +3340,7 @@ index 951afdc..9e98fbb 100644
 +
 +INCLUDE "engine/coop/coop_link.asm"
 diff --git a/maps.asm b/maps.asm
-index fb003f2..f93f0aa 100644
+index fb003f2..c51aab8 100644
 --- a/maps.asm
 +++ b/maps.asm
 @@ -4,9 +4,6 @@ INCLUDE "data/maps/headers/CeladonCity.asm"
@@ -3170,9 +3485,13 @@ index fb003f2..f93f0aa 100644
  
  Museum1F_Blocks: INCBIN "maps/Museum1F.blk"
  
-@@ -848,9 +812,6 @@ Route2Gate_Blocks:
- ViridianForestSouthGate_Blocks:
- ViridianForestNorthGate_Blocks: INCBIN "maps/ViridianForestNorthGate.blk"
+@@ -845,12 +809,8 @@ UndergroundPathRoute6_Blocks:
+ UndergroundPathRoute5_Blocks: INCBIN "maps/UndergroundPathRoute5.blk"
+ 
+ Route2Gate_Blocks:
+-ViridianForestSouthGate_Blocks:
+-ViridianForestNorthGate_Blocks: INCBIN "maps/ViridianForestNorthGate.blk"
++ViridianForestSouthGate_Blocks: INCBIN "maps/ViridianForestNorthGate.blk"
  
 -INCLUDE "data/maps/headers/RedsHouse2F.asm"
 -INCLUDE "scripts/RedsHouse2F.asm"
@@ -3180,7 +3499,18 @@ index fb003f2..f93f0aa 100644
  
  
  SECTION "Maps 16", ROMX
-@@ -1114,10 +1075,7 @@ SECTION "Maps 20", ROMX
+@@ -934,10 +894,6 @@ INCLUDE "data/maps/headers/SaffronPokecenter.asm"
+ INCLUDE "scripts/SaffronPokecenter.asm"
+ INCLUDE "data/maps/objects/SaffronPokecenter.asm"
+ 
+-INCLUDE "data/maps/headers/ViridianForestNorthGate.asm"
+-INCLUDE "scripts/ViridianForestNorthGate.asm"
+-INCLUDE "data/maps/objects/ViridianForestNorthGate.asm"
+-
+ INCLUDE "data/maps/headers/Route2Gate.asm"
+ INCLUDE "scripts/Route2Gate.asm"
+ INCLUDE "data/maps/objects/Route2Gate.asm"
+@@ -1114,10 +1070,7 @@ SECTION "Maps 20", ROMX
  
  INCLUDE "scripts/CeruleanCity_2.asm"
  
@@ -3192,7 +3522,7 @@ index fb003f2..f93f0aa 100644
  
  INCLUDE "data/maps/headers/PewterMart.asm"
  INCLUDE "scripts/PewterMart.asm"
-@@ -1219,3 +1177,68 @@ INCLUDE "data/maps/headers/AgathasRoom.asm"
+@@ -1219,3 +1172,73 @@ INCLUDE "data/maps/headers/AgathasRoom.asm"
  INCLUDE "scripts/AgathasRoom.asm"
  INCLUDE "data/maps/objects/AgathasRoom.asm"
  AgathasRoom_Blocks: INCBIN "maps/AgathasRoom.blk"
@@ -3261,6 +3591,11 @@ index fb003f2..f93f0aa 100644
 +INCLUDE "scripts/DiglettsCaveRoute2.asm"
 +INCLUDE "data/maps/objects/DiglettsCaveRoute2.asm"
 +DiglettsCaveRoute2_Blocks: INCBIN "maps/CoopLanceGym.blk"
++
++INCLUDE "data/maps/headers/ViridianForestNorthGate.asm"
++INCLUDE "scripts/ViridianForestNorthGate.asm"
++INCLUDE "data/maps/objects/ViridianForestNorthGate.asm"
++ViridianForestNorthGate_Blocks: INCBIN "maps/CoopArea3.blk"
 diff --git a/maps/BluesHouse.blk b/maps/BluesHouse.blk
 index 823e6053c7b0b6eb783ce7ea4dc53c90ca3b7f09..0377e2136ef3adecc1eaa1bd3482006e1801e9f3 100644
 GIT binary patch
@@ -3271,15 +3606,25 @@ literal 16
 XcmZSKW98&$Wa8)N;pJ!J=4S^01o{A=
 
 diff --git a/maps/CinnabarIsland.blk b/maps/CinnabarIsland.blk
-index 1a7922c905782dc4969357497530d973e06eeb11..110a1cd87502599a3bb27411ad94a4ee46b14645 100644
+index 1a7922c905782dc4969357497530d973e06eeb11..1a487116cdf15597ad2b8c0c4cbfbefacf2574ca 100644
 GIT binary patch
 literal 256
-zcmZ8cTMmFQ3<`fse4w5{uW0t^;q6+PS@~#yQJRqnn3olOkY(Es^g&_(IT^xgOuAMe
-n^bm*bd%wHJzJANXkEmar(rS@DuW(GaQ{}ngMDIEO>-60hGsFtK
+zcmd<*M+1yJynKvsf}fv5Kv0MgPVn<Hq5yt=ZXkdNfmkqpNeLq(gpZ<}5vZR;^TGOI
+hR)F+_fr2802J%5xanuwsf*CM*h%6&qJ%W$sT>w@f3j+WE
 
 literal 90
 zcmb10QQ%dquIAz8lSnbQs;jOP5EPO~sjjZ91_23(ESLq9RZvt=1d0J=Yl>=$t0i>h
 Qz^Z`ioOR_PKqMOm0JV)9pa1{>
+
+diff --git a/maps/CoopArea3.blk b/maps/CoopArea3.blk
+new file mode 100644
+index 0000000000000000000000000000000000000000..c25d81b9593e054d30bd9e27c7c17f88dfe544da
+GIT binary patch
+literal 112
+kcmY#Y)d50PR#qJ#WYtp9RsmvG2vAi83Q|#yh1G!-0CY48#{d8T
+
+literal 0
+HcmV?d00001
 
 diff --git a/maps/CoopBrockGym.blk b/maps/CoopBrockGym.blk
 new file mode 100644
@@ -3379,7 +3724,7 @@ delta 8
 Pcmb1<nIOr`&(8+{1?~Y6
 
 diff --git a/ram/wram.asm b/ram/wram.asm
-index 2d3a350..cb81e54 100644
+index 2d3a350..538700b 100644
 --- a/ram/wram.asm
 +++ b/ram/wram.asm
 @@ -2126,7 +2126,8 @@ wCompletedInGameTradeFlags:: dw
@@ -3392,7 +3737,7 @@ index 2d3a350..cb81e54 100644
  
  wCardKeyDoorY:: db
  wCardKeyDoorX:: db
-@@ -2211,10 +2212,34 @@ wNumSafariBalls:: db
+@@ -2211,10 +2212,42 @@ wNumSafariBalls:: db
  ; 1 if pokemon is in the daycare
  wDayCareInUse:: db
  
@@ -3410,24 +3755,32 @@ index 2d3a350..cb81e54 100644
 +wCoopGym::         db ; COOP_GYM_* of the current gym
 +wCoopTime::        ds 2 ; the shared clock: minutes and seconds, in BCD
 +wCoopTimeFrames::  db
-+wCoopFinished::    db ; 1 = both players have finished the second area
++wCoopFinished::    db ; 1 = both players have beaten the last boss
 +; The packet being sent, and the one being received, in transmission order. It doesn't
 +; matter if loading a game garbles them, as the check byte won't be right.
 +wCoopTxStatus::    db
 +wCoopTxFlags::     ds 2
++wCoopTxBosses::    db
++wCoopTxGifts::     db
 +wCoopTxPicks::     db
 +wCoopTxTime::      ds 2
 +wCoopTxPlace::     ds 2
 +wCoopRxStatus::    db
 +wCoopRxFlags::     ds 2
++wCoopRxBosses::    db
++wCoopRxGifts::     db
 +wCoopRxPicks::     db
 +wCoopRxTime::      ds 2
 +wCoopRxPlace::     ds 2
++wCoopPartnerBosses:: db ; every boss the partner has ever told us about
++wCoopGiftsSent::     db ; how many items we have won for the partner
++wCoopGiftsReceived:: db ; how many of the partner's we have been given
++wCoopRoomDoorsShown:: db ; like wCoopDoorsShown, for the rooms of the third area
 +ENDU
  
  wMainDataEnd::
  
-@@ -2248,6 +2273,27 @@ wBoxMonNicksEnd::
+@@ -2248,6 +2281,30 @@ wBoxMonNicksEnd::
  wBoxDataEnd::
  
  
@@ -3441,13 +3794,16 @@ index 2d3a350..cb81e54 100644
 +wCoopInFlight::    db ; 1 = a transfer was started and its byte is not yet handled
 +wCoopTxIndex::     db
 +wCoopRxIndex::     db
-+wCoopLastRxStatus:: ds 6 ; status, flags, picks and time of the previous packet
++wCoopLastRxStatus:: ds 8 ; status, flags, bosses, gifts, picks and time of the previous packet
 +wCoopPartnerLive:: ds 2 ; partner's flags, as last accepted from the link
 +wCoopPartnerPicks:: db ; partner's picks byte, as last accepted from the link
 +wCoopPartnerActive:: db ; COOP_STATUS_BITS; nonzero = the partner is in the game
 +wCoopPartnerPlace:: ds 2 ; where the partner stands
 +wCoopMyPicks::     db ; our claimed starter; the echo bits are added when sending
 +wCoopMyFlags::     ds 2 ; our flags, sent to the partner
++wCoopMyBosses::    db ; the bosses we have beaten, sent to the partner
++wCoopPartnerLiveBosses:: db ; the partner's, as last accepted from the link
++wCoopPartnerGifts:: db ; how many items the partner has won for us
 +wCoopActive::      db ; COOP_STATUS_BITS, nonzero once we are in the game, so our flags are meaningful
 +wCoopLobbyOpen::   db ; the lobby door stays open once it has opened, until power off
 +
@@ -3603,10 +3959,10 @@ index b85b6d2..d17cc2e 100644
 +	call TalkToTrainer
 +	jp TextScriptEnd
 diff --git a/scripts/CinnabarIsland.asm b/scripts/CinnabarIsland.asm
-index ce1b683..cf42b8d 100644
+index ce1b683..0bf162f 100644
 --- a/scripts/CinnabarIsland.asm
 +++ b/scripts/CinnabarIsland.asm
-@@ -1,87 +1,47 @@
+@@ -1,87 +1,89 @@
 -CinnabarIsland_Script:
 -	call EnableAutoTextBoxDrawing
 -	ld hl, wCurrentMapScriptFlags
@@ -3621,7 +3977,8 @@ index ce1b683..cf42b8d 100644
 -	def_script_pointers
 -	dw_const CinnabarIslandDefaultScript,      SCRIPT_CINNABARISLAND_DEFAULT
 -	dw_const CinnabarIslandPlayerMovingScript, SCRIPT_CINNABARISLAND_PLAYER_MOVING
--
++; The second area. Any three of its five gyms open the way to the third.
+ 
 -CinnabarIslandDefaultScript:
 -	ld b, SECRET_KEY
 -	call IsItemInBag
@@ -3650,7 +4007,11 @@ index ce1b683..cf42b8d 100644
 -	ld a, SCRIPT_CINNABARISLAND_PLAYER_MOVING
 -	ld [wCinnabarIslandCurScript], a
 -	ret
-+; The second area. Any three of its five gyms finish it.
++CinnabarIsland_Script:
++	call CoopMapScript
++	call .updateGuard
++	ld d, TEXT_COOPAREA2_NEWS
++	jp CoopCheckNews
  
 -CinnabarIslandPlayerMovingScript:
 -	ld a, [wSimulatedJoypadStatesIndex]
@@ -3659,11 +4020,16 @@ index ce1b683..cf42b8d 100644
 -	call Delay3
 -	ld a, SCRIPT_CINNABARISLAND_DEFAULT
 -	ld [wCinnabarIslandCurScript], a
--	ret
-+CinnabarIsland_Script:
-+	call CoopMapScript
-+	ld d, TEXT_COOPAREA2_NEWS
-+	jp CoopCheckNews
++; The guard blocks the door of the hall, and steps aside later.
++.updateGuard
++	call CoopCheckArea3
++	ld a, COOPAREA2_GUARD_X + 4
++	jr c, .gotX
++	inc a
++.gotX
++	ASSERT COOPAREA2_GUARD == 2
++	ld [wSprite02StateData2MapX], a
+ 	ret
  
  CinnabarIsland_TextPointers:
  	def_text_pointers
@@ -3675,59 +4041,84 @@ index ce1b683..cf42b8d 100644
 -	dw_const CinnabarIslandPokemonLabSignText, TEXT_CINNABARISLAND_POKEMONLAB_SIGN
 -	dw_const CinnabarIslandGymSignText,        TEXT_CINNABARISLAND_GYM_SIGN
 -	dw_const CinnabarIslandDoorIsLockedText,   TEXT_CINNABARISLAND_DOOR_IS_LOCKED
--
--CinnabarIslandDoorIsLockedText:
--	text_far _CinnabarIslandDoorIsLockedText
--	text_end
--
--CinnabarIslandGirlText:
--	text_far _CinnabarIslandGirlText
--	text_end
--
--CinnabarIslandGamblerText:
--	text_far _CinnabarIslandGamblerText
--	text_end
--
--CinnabarIslandSignText:
--	text_far _CinnabarIslandSignText
--	text_end
--
--CinnabarIslandPokemonLabSignText:
--	text_far _CinnabarIslandPokemonLabSignText
--	text_end
 +	dw_const CoopPartnerText,   TEXT_COOPAREA2_PARTNER
++	dw_const CoopArea2GuardText, TEXT_COOPAREA2_GUARD
 +	dw_const CoopArea2SignText, TEXT_COOPAREA2_SIGN
 +	dw_const CoopArea2BrockSignText, TEXT_COOPAREA2_BROCK_SIGN
 +	dw_const CoopArea2SurgeSignText, TEXT_COOPAREA2_SURGE_SIGN
 +	dw_const CoopArea2KogaSignText, TEXT_COOPAREA2_KOGA_SIGN
 +	dw_const CoopArea2SabrinaSignText, TEXT_COOPAREA2_SABRINA_SIGN
 +	dw_const CoopArea2LanceSignText, TEXT_COOPAREA2_LANCE_SIGN
++	dw_const CoopArea2HallSignText, TEXT_COOPAREA2_HALL_SIGN
 +	dw_const CoopNewsText,      TEXT_COOPAREA2_NEWS
++
++CoopArea2GuardText:
++	text_asm
++	call CoopCheckArea3
++	ld hl, .ClosedText
++	jr c, .print
++	ld hl, .OpenText
++.print
++	call PrintText
++	jp TextScriptEnd
++
++.ClosedText:
++	text "This hall is only"
++	line "for teams with"
++	cont "3 GYM wins here."
++	done
++
++.OpenText:
++	text "3 GYM wins!"
++	line "Go right in."
++
++	para "Heal first. It's"
++	line "a long way up."
++	done
++
++CoopArea2HallSignText:
++	text "HALL OF BOSSES"
++	done
 +
 +CoopArea2SignText:
 +	text "#MON CENTER"
 +	done
-+
+ 
+-CinnabarIslandDoorIsLockedText:
+-	text_far _CinnabarIslandDoorIsLockedText
+-	text_end
 +CoopArea2BrockSignText:
 +	text "#MON GYM"
 +	line "LEADER: BROCK"
 +	done
-+
+ 
+-CinnabarIslandGirlText:
+-	text_far _CinnabarIslandGirlText
+-	text_end
 +CoopArea2SurgeSignText:
 +	text "#MON GYM"
 +	line "LEADER: LT.SURGE"
 +	done
-+
+ 
+-CinnabarIslandGamblerText:
+-	text_far _CinnabarIslandGamblerText
+-	text_end
 +CoopArea2KogaSignText:
 +	text "#MON GYM"
 +	line "LEADER: KOGA"
 +	done
-+
+ 
+-CinnabarIslandSignText:
+-	text_far _CinnabarIslandSignText
+-	text_end
 +CoopArea2SabrinaSignText:
 +	text "#MON GYM"
 +	line "LEADER: SABRINA"
 +	done
-+
+ 
+-CinnabarIslandPokemonLabSignText:
+-	text_far _CinnabarIslandPokemonLabSignText
+-	text_end
 +CoopArea2LanceSignText:
 +	text "#MON GYM"
 +	line "LEADER: LANCE"
@@ -5868,6 +6259,393 @@ index 9b2575b..8bde095 100644
 +.AlreadyChoseText:
 +	text "You already have"
 +	line "your #MON."
++	done
+diff --git a/scripts/ViridianForestNorthGate.asm b/scripts/ViridianForestNorthGate.asm
+index 9b027e9..da7e7d0 100644
+--- a/scripts/ViridianForestNorthGate.asm
++++ b/scripts/ViridianForestNorthGate.asm
+@@ -1,15 +1,373 @@
++; The third area. The two players take turns: whoever didn't beat the last boss may fight
++; the next one. For the first boss, either player can stand on the switch to let the other
++; in. The last boss waits for both.
++;
++; Meanwhile, the other player can fight the trainer on the right, as often as they like.
++; Each win sends the partner an item, even in the middle of their battle.
++
+ ViridianForestNorthGate_Script:
+-	jp EnableAutoTextBoxDrawing
++	call CoopMapScript
++	call CoopArea3UpdateDoors
++	ld hl, CoopArea3TrainerHeaders
++	ld de, CoopGymScript.ScriptPointers
++	ld a, [wRedsHouse2FCurScript]
++	call ExecuteCurMapScriptInTable
++	ld [wRedsHouse2FCurScript], a
++	call CoopGymScript.isIdle
++	ret nz
++	xor a
++	ld [wGymLeaderNo], a
++; If we just beat one of the trainers on the right, let them fight again.
++	ld hl, wEventFlags + EVENT_BEAT_COOP_HELPER_1 / 8
++	ASSERT EVENT_BEAT_COOP_HELPER_1 % 8 == 7
++	bit 7, [hl]
++	res 7, [hl]
++	inc hl
++	ld a, [hl]
++	ld [hl], 0
++	jr nz, .won
++	and a
++	ld d, TEXT_COOPAREA3_NEWS
++	jp z, CoopCheckNews
++.won
++	ld hl, wCoopGiftsSent
++	inc [hl]
++	ld a, TEXT_COOPAREA3_SENT
++	ldh [hTextID], a
++	jp DisplayTextID
++
++CoopArea3UpdateDoors:
++	ld hl, wCurrentMapScriptFlags
++	bit BIT_CUR_MAP_LOADED_1, [hl]
++	jr nz, .update
++	call CoopGymScript.isIdle
++	ret nz
++	ld a, [wWalkCounter]
++	and a
++	ret nz
++.update
++; The gates open for both once either player has beaten the boss.
++	ld a, [wCoopMyBosses]
++	ld hl, wCoopPartnerBosses
++	or [hl]
++	and (1 << NUM_COOP_STAGES) - 1
++	ld d, a
++; e = the stage we are at: the first boss that nobody has beaten
++	ld e, 0
++.findStage
++	srl a
++	jr nc, .gotStage
++	inc e
++	jr .findStage
++.gotStage
++	push de
++	ld b, 0
++	ld a, e
++	and a
++	jr nz, .takeTurns
++; Only one player can get in here, as the other has to be on the switch.
++	ld a, [wSprite01StateData2XDisplacement]
++	and a ; is the partner here?
++	jr z, .gotRooms
++	ld a, [wSprite01StateData2MapX]
++	sub 4
++	ld d, a
++	ld a, [wSprite01StateData2MapY]
++	sub 4
++	ld e, a
++	call .getRoom
++	and 1 ; with the first boss?
++	swap a
++	ld b, a
++	call .isOnSwitch
++	jr nz, .gotRooms
++	ld a, [wXCoord]
++	ld d, a
++	ld a, [wYCoord]
++	ld e, a
++	call .isOnSwitch
++	jr z, .gotRooms
++	set 0, b
++	jr .gotRooms
++.takeTurns
++	dec a
++	call .getBit
++	ld c, a ; the previous boss
++	ld a, e
++	call .getBit
++	ld d, a ; this one, if it isn't the last
++	ld a, [wCoopPartnerBosses]
++	and c
++	jr nz, .partnerWasLast
++	ld a, d
++	swap a
++	jr .gotRoom
++.partnerWasLast
++	ld a, d
++.gotRoom
++	ld b, a
++	ld a, e
++	cp NUM_COOP_STAGES
++	jr nz, .gotRooms
++; Whoever beats the last boss first can still help the other.
++	ld b, 0
++	ld a, [wCoopPartnerBosses]
++	bit BIT_COOP_LAST_BOSS, a
++	jr nz, .gotRooms
++	ld a, [wCoopMyBosses]
++	bit BIT_COOP_LAST_BOSS, a
++	jr z, .gotRooms
++	set 4 + NUM_COOP_STAGES - 1, b
++.gotRooms
++; Nobody gets locked in.
++	ld a, [wXCoord]
++	ld d, a
++	ld a, [wYCoord]
++	ld e, a
++	call .getRoom
++	or b
++	ld b, a
++	ld a, [wCurrentMapScriptFlags]
++	push af
++	ld de, wCoopRoomDoorsShown
++	ld hl, .RoomDoors
++	call CoopUpdateDoorsIn
++	pop af
++	and 1 << BIT_CUR_MAP_LOADED_1
++	ld hl, wCurrentMapScriptFlags
++	or [hl]
++	ld [hl], a
++	pop de
++	ld b, d
++	ld hl, .Gates
++	jp CoopUpdateDoors
++
++; Return a = 1 << a. Preserves the rest.
++.getBit
++	push bc
++	ld b, a
++	inc b
++	ld a, 1
++	jr .startShift
++.shift
++	add a
++.startShift
++	dec b
++	jr nz, .shift
++	pop bc
++	ret
++
++; Return z if X = d, Y = e is the switch.
++.isOnSwitch
++	ld a, d
++	cp 11
++	ret nz
++	ld a, e
++	cp 31
++	ret
++
++; Return the room that X = d, Y = e is in, as a bit like in .RoomDoors, or 0.
++.getRoom
++	ld a, e
++	and 7
++	cp 5
++	jr nc, .noRoom
++	ld a, e
++	srl a
++	srl a
++	srl a
++	cpl
++	add NUM_COOP_STAGES ; NUM_COOP_STAGES - 1 - Y / 8
++	call .getBit
++	ld c, a
++	ld a, d
++	cp 4
++	ld a, c
++	ret c
++	ld a, d
++	cp 10
++	ld a, c
++	swap a
++	ret nc
++.noRoom
++	xor a
++	ret
++
++.RoomDoors:
++	; bit, block row, block column, open block
++FOR n, NUM_COOP_STAGES
++	db 1 << n,       14 - 4 * n, 1, COOP_DOOR_OPEN_BLOCK
++	db 1 << (4 + n), 14 - 4 * n, 5, COOP_DOOR_OPEN_BLOCK
++ENDR
++	db 0 ; end
++
++.Gates:
++FOR n, NUM_COOP_STAGES
++	db 1 << n, 14 - 4 * n, 3, COOP_DOOR_OPEN_BLOCK
++ENDR
++	db 0 ; end
+ 
+ ViridianForestNorthGate_TextPointers:
+ 	def_text_pointers
+-	dw_const ViridianForestNorthGateSuperNerdText, TEXT_VIRIDIANFORESTNORTHGATE_SUPER_NERD
+-	dw_const ViridianForestNorthGateGrampsText,    TEXT_VIRIDIANFORESTNORTHGATE_GRAMPS
++	dw_const CoopPartnerText,      TEXT_COOPAREA3_PARTNER
++	dw_const CoopArea3Boss1Text,   TEXT_COOPAREA3_BOSS_1
++	dw_const CoopArea3Boss2Text,   TEXT_COOPAREA3_BOSS_2
++	dw_const CoopArea3Boss3Text,   TEXT_COOPAREA3_BOSS_3
++	dw_const CoopArea3Boss4Text,   TEXT_COOPAREA3_BOSS_4
++	dw_const CoopArea3Boss5Text,   TEXT_COOPAREA3_BOSS_5
++	dw_const CoopArea3Helper1Text, TEXT_COOPAREA3_HELPER_1
++	dw_const CoopArea3Helper2Text, TEXT_COOPAREA3_HELPER_2
++	dw_const CoopArea3Helper3Text, TEXT_COOPAREA3_HELPER_3
++	dw_const CoopArea3Helper4Text, TEXT_COOPAREA3_HELPER_4
++	dw_const CoopArea3SentText,    TEXT_COOPAREA3_SENT
++	dw_const CoopNewsText,         TEXT_COOPAREA3_NEWS
++
++CoopArea3TrainerHeaders:
++	def_trainers 2 ; the first boss is object 2
++CoopArea3Boss1Header:
++	trainer EVENT_BEAT_COOP_BOSS_1, 0, CoopArea3Boss1BattleText, CoopGymLostText, CoopArea3AfterBattleText
++CoopArea3Boss2Header:
++	trainer EVENT_BEAT_COOP_BOSS_2, 0, CoopArea3Boss2BattleText, CoopGymLostText, CoopArea3AfterBattleText
++CoopArea3Boss3Header:
++	trainer EVENT_BEAT_COOP_BOSS_3, 0, CoopArea3Boss3BattleText, CoopGymLostText, CoopArea3AfterBattleText
++CoopArea3Boss4Header:
++	trainer EVENT_BEAT_COOP_BOSS_4, 0, CoopArea3Boss4BattleText, CoopGymLostText, CoopArea3AfterBattleText
++CoopArea3Boss5Header:
++	trainer EVENT_BEAT_COOP_BOSS_5, 0, CoopArea3Boss5BattleText, CoopGymLostText, CoopArea3LastAfterBattleText
++CoopArea3Helper1Header:
++	trainer EVENT_BEAT_COOP_HELPER_1, 0, CoopArea3HelperBattleText, CoopGymLostText, CoopGymSideAfterBattleText
++CoopArea3Helper2Header:
++	trainer EVENT_BEAT_COOP_HELPER_2, 0, CoopArea3HelperBattleText, CoopGymLostText, CoopGymSideAfterBattleText
++CoopArea3Helper3Header:
++	trainer EVENT_BEAT_COOP_HELPER_3, 0, CoopArea3HelperBattleText, CoopGymLostText, CoopGymSideAfterBattleText
++CoopArea3Helper4Header:
++	trainer EVENT_BEAT_COOP_HELPER_4, 0, CoopArea3HelperBattleText, CoopGymLostText, CoopGymSideAfterBattleText
++	db -1 ; end
++
++CoopArea3Boss1Text:
++	text_asm
++	ld a, 1
++	ld [wGymLeaderNo], a ; for the music
++	ld hl, CoopArea3Boss1Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Boss1BattleText:
++	text "I'm LORELEI. Your"
++	line "luck freezes here!"
++	done
++
++CoopArea3Boss2Text:
++	text_asm
++	ld a, 1
++	ld [wGymLeaderNo], a ; for the music
++	ld hl, CoopArea3Boss2Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Boss2BattleText:
++	text "I'm BRUNO. We will"
++	line "crush you!"
++	done
++
++CoopArea3Boss3Text:
++	text_asm
++	ld a, 1
++	ld [wGymLeaderNo], a ; for the music
++	ld hl, CoopArea3Boss3Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Boss3BattleText:
++	text "I'm AGATHA. Your"
++	line "nightmare starts!"
++	done
++
++CoopArea3Boss4Text:
++	text_asm
++	ld a, 1
++	ld [wGymLeaderNo], a ; for the music
++	ld hl, CoopArea3Boss4Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Boss4BattleText:
++	text "I'm GIOVANNI. You"
++	line "won't get past me!"
++	done
++
++CoopArea3Boss5Text:
++	text_asm
++	ld a, 1
++	ld [wGymLeaderNo], a ; for the music
++	ld hl, CoopArea3Boss5Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Boss5BattleText:
++	text "OAK: You came all"
++	line "this way together!"
++
++	para "Now show me, one"
++	line "by one, what you"
++	cont "have learned!"
++	done
++
++CoopArea3Helper1Text:
++	text_asm
++	ld hl, CoopArea3Helper1Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Helper2Text:
++	text_asm
++	ld hl, CoopArea3Helper2Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Helper3Text:
++	text_asm
++	ld hl, CoopArea3Helper3Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3Helper4Text:
++	text_asm
++	ld hl, CoopArea3Helper4Header
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArea3HelperBattleText:
++	text "Beat me, and I'll"
++	line "send your partner"
++	cont "something useful!"
++	done
++
++CoopArea3AfterBattleText:
++	text "The next one is"
++	line "for your partner."
++	done
+ 
+-ViridianForestNorthGateSuperNerdText:
+-	text_far _ViridianForestNorthGateSuperNerdText
+-	text_end
++CoopArea3LastAfterBattleText:
++	text "OAK: I will be"
++	line "here until I have"
++	cont "seen you both win."
++	done
+ 
+-ViridianForestNorthGateGrampsText:
+-	text_far _ViridianForestNorthGateGrampsText
+-	text_end
++CoopArea3SentText:
++	text_asm
++	ld a, [wCoopGiftsSent]
++	dec a
++	call CoopGetGiftItem
++	ld [wNamedObjectIndex], a
++	call GetItemName
++	ld hl, .Text
++	call PrintText
++	jp TextScriptEnd
++.Text:
++	text "<PLAYER> sent"
++	line "@"
++	text_ram wNameBuffer
++	text ""
++	cont "to the partner!"
 +	done
 diff --git a/scripts/ViridianGym.asm b/scripts/ViridianGym.asm
 index 099d473..7c9e5c9 100644

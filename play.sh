@@ -1,10 +1,10 @@
 #!/bin/bash
 # Open one linked Game Boy window per player.
 # Usage: ./play.sh [--color] [--fresh]
-#        ./play.sh [--color] --gyms|--area2 [STARTER1 STARTER2]
+#        ./play.sh [--color] --gyms|--area2|--area3 [STARTER1 STARTER2]
 # --gyms starts outside the first gyms with a starter each (charmander and squirtle by default).
-# --area2 starts in the second area. Both always start from the same point, and leave the
-# normal saves alone.
+# --area2 and --area3 start in the second and third area, with a few more Pokémon.
+# They always start from the same point, and leave the normal saves alone.
 set -euo pipefail
 cd "$(dirname "$0")"
 usage() { sed -n '3,7s/^# //p' "$0"; exit 1; }
@@ -13,7 +13,7 @@ for arg in "$@"; do
     case $arg in
         --color) boot=cgb ;;
         --fresh) fresh=1 ;;
-        --gyms|--area2) gyms=${arg#--} ;;
+        --gyms|--area2|--area3) gyms=${arg#--} ;;
         charmander|squirtle|bulbasaur) starters+=("$arg") ;;
         *) usage ;;
     esac
