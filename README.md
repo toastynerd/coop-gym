@@ -51,7 +51,16 @@ Choose **NEW GAME** in both windows and pick a name. Use Start → SAVE in the g
 
 ## Play on real Game Boys
 
-Put `build/coop.gb` on two flash cartridges and connect the Game Boys with a link cable. The link has worked between two real Game Boys.
+You need two flash cartridges with at least 1 MB of ROM and 32 KB of save memory, and a link cable. With a [GBxCart RW](https://shop.insidegadgets.com) plugged in, for each cart:
+
+```
+./flash.sh           # builds the game, writes it and checks every byte
+./flash.sh --check   # only compares the cart with the game
+```
+
+It uses [FlashGBX](https://github.com/lesserkuma/FlashGBX), which it downloads on the first run. If the cart holds something else, it asks before erasing. The link has worked between two real Game Boys.
+
+If an LSDJ cart shows a black box instead of the Nintendo logo, switch off and wait 10 seconds before switching on again. `flash/` holds the FlashGBX profile for that cart.
 
 ## Change the game
 
