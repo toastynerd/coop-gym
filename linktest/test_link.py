@@ -381,7 +381,7 @@ def both_grab_the_same(part, unplug=False, parts=4, rounds=64):
         g.do(*[g.mash(i, lambda i=i: g.r(i, "hWY") == 0x90, "b") for i in (0, 1)])
         for i in (0, 1):
             g.L.unit_write(g.p, i, starter, 0); g.L.unit_write(g.p, i, g.sym["wPartyCount"], 0)
-            g.L.unit_write(g.p, i, g.sym["wSprite03StateData2MapY"], 10 + 4)
+            g.L.unit_write(g.p, i, g.sym["wSprite04StateData2MapY"], 10 + 4)
         g.until(lambda: g.linked() and not any(g.r(i, "wCoopPartnerPicks") & 7 for i in (0, 1)), 1500, "claims cleared"); g.frames(30)
     return f"{sum(wins) + none} clashes: player 1 won {wins[0]}, player 2 won {wins[1]}" + f"; {hits[0]} with both claims in flight" + (f", cancelled {none}" if unplug else f"; settled within {seconds(max(lag))}")
 
@@ -394,7 +394,7 @@ def mismatched_saves():
     restart(g, 0) # a new game, without saving: player 1's old save still owns Charmander
     g.do(*[g.mash(i, lambda i=i: g.text_done(i)) for i in (0, 1)])
     g.do(b=g.choose(1, CHARMANDER)); assert g.starter(1) == CHARMANDER and not g.starter(0)
-    g.frames(120); assert g.r(0, "wSprite02StateData2MapY") == 0, "the taken ball should be gone"
+    g.frames(120); assert g.r(0, "wSprite03StateData2MapY") == 0, "the taken ball should be gone"
     g.allow_same = True; restart(g, 0, "continue_game"); g.until(g.linked, 1500, "link"); g.frames(300)
     assert g.starter(0) == CHARMANDER and not g.door(0, "lobby"), "same starters were let in"
     return "lobby door stays shut"
@@ -437,7 +437,7 @@ def field():
     # back inside, with everything as it was
     g.do(g.enter(0), g.enter(1)); g.shot("back-inside")
     assert g.pos(0) == (4, 13) and g.door(0, "lobby") and g.door(0, "starter")
-    assert g.r(0, "wSprite02StateData2MapY") == g.r(0, "wSprite04StateData2MapY") == 0 != g.r(0, "wSprite03StateData2MapY")
+    assert g.r(0, "wSprite03StateData2MapY") == g.r(0, "wSprite05StateData2MapY") == 0 != g.r(0, "wSprite04StateData2MapY")
     g.do(g.path(0, (4, 3)), g.path(1, (4, 3))); assert g.pos(0) == g.pos(1) == (4, 3)
     g.do(g.leave(0), g.leave(1)); assert g.min_alive > 0
     # one player saves outside and restarts; the other stays out in the field
@@ -445,14 +445,101 @@ def field():
     g.do(b=g.mash(1, lambda: g.text_done(1))); g.do(b=g.leave(1)); assert g.r(1, "wCurMap") == FIELD
     return f"{len(seen)} tiles reachable, no way out; building re-entered; rejoined after a restart"
 
+def see_each_other(seed):
+    """Each player sees the other where they really are, moving smoothly, on both maps."""
+    rnd = random.Random(seed)
+    g = Game(offset=rnd.uniform(0, 60), ratio=1 + rnd.uniform(-2e-4, 2e-4), cgb=seed % 2 == 1).start()
+    s8 = lambda v: v - 256 if v > 127 else v
+    def shown(i): return g.r(i, "wSprite01StateData1ImageIndex") != 0xFF
+    def place(i): return tuple(s8(g.r(i, f"wSprite01StateData2Map{a}")) - 4 for a in "XY")
+    def pixels(i):
+        """Where the partner is drawn, in map pixels."""
+        out = []
+        for a, base in (("X", 64), ("Y", 60)):
+            own = g.r(i, f"w{a}Coord") * 16; wc = g.r(i, "wWalkCounter")
+            if wc: own += s8(g.r(i, f"wSpritePlayerStateData1{a}StepVector")) * (8 - wc) * 2
+            out.append((g.r(i, f"wSprite01StateData1{a}Pixels") - base + own + 128 - own % 256 + 0) % 256 - 128 + own % 256)
+        return tuple(out)
+    seen = [None, None]; stats = {"jump": 0, "lag": 0, "shown": 0}; tracking = [False]; behind = [0, 0]
+    def track():
+        """Runs every frame."""
+        for i in (0, 1):
+            same = g.r(0, "wCurMap") == g.r(1, "wCurMap"); a = place(i); b = g.pos(1 - i)
+            if not tracking[0] or not same or not shown(i): seen[i] = None; behind[i] = 0; continue
+            stats["shown"] += 1; now = pixels(i)
+            if seen[i] is not None:
+                d = [abs((p - q + 128) % 256 - 128) for p, q in zip(now, seen[i])]
+                stats["jump"] = max(stats["jump"], max(d)); assert max(d) <= 6 and min(d) <= 2, f"partner jumped by {d} pixels at {a}"
+            # (2 pixels of this may come from looking halfway through a scroll update)
+            seen[i] = now; behind[i] = behind[i] + 1 if a != b else 0
+            stats["lag"] = max(stats["lag"], abs(a[0] - b[0]) + abs(a[1] - b[1]))
+            assert stats["lag"] <= 2, f"partner shown at {a}, but is at {b}"
+    g.watch.append(track)
+    def settle():
+        g.frames(60)
+        for i in (0, 1):
+            x, y = g.pos(i); X, Y = g.pos(1 - i)
+            if g.r(0, "wCurMap") != g.r(1, "wCurMap"): assert not shown(i), "partner shown on the wrong map"; continue
+            near = -4 <= X - x <= 5 and -4 <= Y - y <= 4
+            assert not near or shown(i), f"partner missing: we are at {(x, y)}, they are at {(X, Y)}"
+            if near:
+                assert place(i) == (X, Y), f"partner shown at {place(i)}, but is at {(X, Y)}"
+                assert g.r(i, "wSprite01StateData1FacingDirection") == g.r(1 - i, "wSpritePlayerStateData1FacingDirection"), "facing the wrong way"
+    def wander(i, steps, box):
+        for _ in range(steps):
+            x, y = g.pos(i); k, dx, dy = rnd.choice([("up", 0, -1), ("down", 0, 1), ("left", -1, 0), ("right", 1, 0)]); n = rnd.randint(1, 5)
+            tx = min(max(x + dx * n, box[0]), box[2]); ty = min(max(y + dy * n, box[1]), box[3])
+            g.key(i, k, 1) if (tx, ty) != (x, y) else None
+            for _ in range(140): # hold the key, for uninterrupted walking
+                p = g.pos(i); step = (g.r(i, "wWalkCounter") > 0); ahead = (p[0] + dx * step, p[1] + dy * step)
+                if ahead == (tx, ty): break
+                yield
+            g.key(i, k, 0)
+            while g.r(i, "wWalkCounter"): yield
+            for _ in range(rnd.choice([3, 3, 20])): yield
+    # they start on the same tile, and can walk through each other
+    settle(); assert place(0) == g.pos(1) == g.pos(0) == (4, 3); g.shot("partner-lobby")
+    tracking[0] = True
+    g.do(g.path(0, (4, 5), (2, 5), (2, 3)), g.path(1, (4, 5), (3, 5))); settle()
+    g.do(g.path(0, (2, 5), (5, 5))); assert g.pos(0) == (5, 5), "the partner is solid"; settle(); g.do(b=g.path(1, (4, 5)))
+    tracking[0] = False
+    g.do(g.choose(0, CHARMANDER), g.choose(1, SQUIRTLE)); g.do(g.leave(0)); settle()
+    g.do(b=g.leave(1)); settle(); g.shot("partner-field")
+    tracking[0] = True; box = (3, 10, 16, 15)
+    g.do(g.path(0, (9, 12)), g.path(1, (11, 12))); settle()
+    for _ in range(5): g.do(wander(0, 12, box), wander(1, 12, box)); settle()
+    if seed == 0: g.do(g.path(0, (8, 12)), g.path(1, (11, 12))); g.frames(40); g.bots = [g.path(0, (8, 14)), g.path(1, (7, 12))]; g.frames(36); g.shot("partner-walking"); g.do(*g.bots); settle()
+    # talk to the partner
+    tracking[0] = False
+    g.do(g.path(0, (8, 12)), g.path(1, (9, 12))); g.do(g.path(0, (7, 12), (8, 12))); g.do(g.tap(0, "a", 4, 60)); assert g.r(0, "hWY") == 0, "can't talk to the partner"
+    g.shot("partner-talk"); g.do(b=g.path(1, (15, 12), (15, 15))); g.do(a=g.mash(0, lambda: g.r(0, "hWY") == 0x90, "b")); settle()
+    # unplugging hides the partner, and they come back
+    g.do(b=g.path(1, (11, 15), (11, 12))); g.cable(False); g.frames(200); assert not shown(0) and not shown(1), "a disconnected partner is still shown"
+    g.cable(True); g.until(g.linked, 1500, "link"); settle(); assert shown(0) and shown(1)
+    # one goes back in, then the other
+    g.do(b=g.enter(1)); settle(); g.do(a=g.enter(0)); settle(); assert shown(0) and shown(1)
+    assert g.min_alive >= 0
+    return f"{stats['shown'] // 2} frames checked; never more than {stats['jump']} pixels per frame, nor {stats['lag']} tiles behind"
+
+def switched_on_together():
+    """Two units in perfect lockstep still connect once their players do different things."""
+    g = Game(offset=0, ratio=1)
+    def late():
+        for _ in range(900): yield
+        yield from g.new_game(1)
+    g.bots = [g.new_game(0), late()]
+    g.until(lambda: g.bots == [None, None] and g.door(0, "lobby") and g.door(1, "lobby"), 5000, "lobby doors")
+    return f"lobby open after {seconds(g.t)}"
+
 TESTS = {f.__name__: (f, ()) for f in (playthrough_dmg, playthrough_color, name_selection,
-                                       lobby_waits_for_partner, starter_already_taken, mismatched_saves, field, news_arrives_mid_battle,
+                                       lobby_waits_for_partner, starter_already_taken, mismatched_saves, field, switched_on_together, news_arrives_mid_battle,
                                        cable_pulled_mid_battle, blackout, save_and_continue)}
 TESTS |= {f"find_each_other_{s}": (find_each_other, (s,)) for s in range(6)}
 TESTS |= {f"lost_interrupts_{s}": (lost_interrupts, (s,)) for s in range(4)}
 TESTS |= {f"cable_glitch_{s}": (cable_glitch, (s,)) for s in range(4)}
 TESTS |= {f"both_grab_the_same_{s}": (both_grab_the_same, (s,)) for s in range(4)}
 TESTS |= {f"grab_then_unplug_{s}": (grab_then_unplug, (s,)) for s in range(4)}
+TESTS |= {f"see_each_other_{s}": (see_each_other, (s,)) for s in range(6)}
 TESTS |= {f"noisy_cable_{s}": (noisy_cable, (s,)) for s in range(2)}
 
 def run(name):

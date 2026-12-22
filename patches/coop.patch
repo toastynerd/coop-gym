@@ -1,13 +1,13 @@
 diff --git a/constants/coop_constants.asm b/constants/coop_constants.asm
 new file mode 100644
-index 0000000..916c983
+index 0000000..e1b7fb3
 --- /dev/null
 +++ b/constants/coop_constants.asm
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,43 @@
 +; co-op link (see engine/coop/coop_link.asm)
 +DEF COOP_SYNC1             EQU $A5
 +DEF COOP_SYNC2             EQU $3C
-+DEF COOP_VERSION           EQU $20 ; change this whenever the packet format changes
++DEF COOP_VERSION           EQU $30 ; change this whenever the packet format changes
 +DEF COOP_VERSION_MASK      EQU $f0
 +DEF COOP_ALIVE_FRAMES      EQU 90  ; link counts as down after this long without a packet
 +DEF COOP_ROLE_MIN_FRAMES   EQU 20
@@ -22,6 +22,18 @@ index 0000000..916c983
 +DEF BIT_COOP_PICK_FINAL    EQU 2
 +DEF COOP_PICK_SEQUENCE     EQU %00001000
 +DEF COOP_PICK_ID           EQU COOP_PICK_STARTER | COOP_PICK_SEQUENCE
++
++; "place" bytes: where each player stands
++; byte 1: bits 0-4 X, bits 5-6 facing direction
++; byte 2: bits 0-4 Y, bits 5-6 map, one of these:
++	const_def
++	const COOP_MAP_NONE     ; 0, anywhere that doesn't show the partner
++	const COOP_MAP_FIELD    ; 1
++	const COOP_MAP_BUILDING ; 2
++DEF COOP_PLACE_COORD       EQU %00011111
++
++; object number of the partner, in every map that shows them
++DEF COOP_PARTNER_SPRITE    EQU 1
 +
 +	const_def 1
 +	const COOP_STARTER_CHARMANDER ; 1
@@ -106,16 +118,16 @@ index 898fb01..7bfee9c 100644
 +	map_header RedsHouse2F, REDS_HOUSE_2F, GYM
  	end_map_header
 diff --git a/data/maps/objects/PalletTown.asm b/data/maps/objects/PalletTown.asm
-index 91516b6..75eea5f 100644
+index 91516b6..c5f64fa 100644
 --- a/data/maps/objects/PalletTown.asm
 +++ b/data/maps/objects/PalletTown.asm
-@@ -1,25 +1,16 @@
+@@ -1,25 +1,17 @@
 +; The field outside the starter building. It replaces Pallet Town.
  	object_const_def
 -	const_export PALLETTOWN_OAK
 -	const_export PALLETTOWN_GIRL
 -	const_export PALLETTOWN_FISHER
-+	const_export PALLETTOWN_OAK ; unused, but other maps' scripts refer to it
++	const_export PALLETTOWN_OAK ; really the partner, but other maps' scripts use this name
  
  PalletTown_Object:
 -	db $b ; border block
@@ -138,6 +150,7 @@ index 91516b6..75eea5f 100644
 -	object_event  8,  5, SPRITE_OAK, STAY, NONE, TEXT_PALLETTOWN_OAK
 -	object_event  3,  8, SPRITE_GIRL, WALK, ANY_DIR, TEXT_PALLETTOWN_GIRL
 -	object_event 11, 14, SPRITE_FISHER, WALK, ANY_DIR, TEXT_PALLETTOWN_FISHER
++	object_event  9, 10, SPRITE_BLUE, STAY, DOWN, TEXT_COOPFIELD_PARTNER ; must be COOP_PARTNER_SPRITE
  
  	def_warps_to PALLET_TOWN
 diff --git a/data/maps/objects/RedsHouse1F.asm b/data/maps/objects/RedsHouse1F.asm
@@ -175,13 +188,14 @@ index bfb294b..85e791a 100644
  
  	def_warps_to REDS_HOUSE_1F
 diff --git a/data/maps/objects/RedsHouse2F.asm b/data/maps/objects/RedsHouse2F.asm
-index 4a193d3..290b9ce 100644
+index 4a193d3..17a04d7 100644
 --- a/data/maps/objects/RedsHouse2F.asm
 +++ b/data/maps/objects/RedsHouse2F.asm
-@@ -1,11 +1,27 @@
+@@ -1,11 +1,29 @@
 +; The starter building. It replaces Red's bedroom, so that a new game starts here.
 +; From top to bottom: the lobby, the starter room, and the exit to the field.
 +	object_const_def
++	const_export COOPSTART_PARTNER
 +	const_export COOPSTART_LINK_GUIDE
 +	const_export COOPSTART_BALL_1
 +	const_export COOPSTART_BALL_2
@@ -201,6 +215,7 @@ index 4a193d3..290b9ce 100644
  	def_bg_events
  
  	def_object_events
++	object_event  4,  3, SPRITE_BLUE, STAY, DOWN, TEXT_COOPSTART_PARTNER ; must be COOP_PARTNER_SPRITE
 +	object_event  7,  3, SPRITE_GYM_GUIDE, STAY, LEFT, TEXT_COOPSTART_LINK_GUIDE
 +; in the order of the COOP_STARTER_* constants
 +	object_event  2, COOPSTART_BALL_Y, SPRITE_POKE_BALL, STAY, NONE, TEXT_COOPSTART_BALL_1
@@ -269,10 +284,10 @@ index fd5d6a3..b346a53 100644
  ; SS Anne Stern
 diff --git a/engine/coop/coop_link.asm b/engine/coop/coop_link.asm
 new file mode 100644
-index 0000000..5f35ebd
+index 0000000..0785b51
 --- /dev/null
 +++ b/engine/coop/coop_link.asm
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,315 @@
 +; Background co-op link.
 +;
 +; Both Game Boys run the same ROM. Each one repeats its complete co-op progress
@@ -285,13 +300,17 @@ index 0000000..5f35ebd
 +; The clock master sends one byte per frame from VBlank. The clock slave only
 +; re-arms its port, from the serial interrupt.
 +;
-+; Packet: SYNC1, SYNC2, status, flags, picks, check
++; Packet: SYNC1, SYNC2, status, flags, picks, place (2 bytes), check
 +;   status = COOP_VERSION | (1 if the sender is in the co-op map/game)
 +;   flags  = trainers the sender has beaten, one bit each
 +;   picks  = starter claims, see constants/coop_constants.asm
-+;   check  = ~(status ^ flags ^ picks)
-+; Two identical packets in a row are required before they are accepted, because
-+; accepting a corrupt packet would permanently open a door.
++;   place  = where the sender stands
++;   check  = ~(all of the above, XORed)
++; Status, flags and picks must be identical in two packets in a row before they are
++; accepted, because accepting a corrupt packet would permanently open a door. The
++; place is used at once: a wrong one only misplaces the partner for a moment.
++
++DEF COOP_PACKET_DATA EQU 5 ; bytes from status up to the check byte
 +
 +; Called every frame from VBlank, with interrupts disabled.
 +CoopLink_VBlank::
@@ -394,32 +413,57 @@ index 0000000..5f35ebd
 +	dec a
 +	jr z, .sync2
 +	dec a
-+	jr z, .status
-+	dec a
-+	jr z, .flags
-+	dec a
-+	jr z, .picks
++	cp COOP_PACKET_DATA
++	jr z, .check
++; store a data byte
++	ld e, a
++	ld d, 0
++	ld hl, wCoopRxStatus
++	add hl, de
++	ld [hl], b
++	jr .next
 +
-+; check byte
++.sync1
++	ld a, b
++	cp COOP_SYNC1
++	ret nz
++	jr .next
++.sync2
++	ld a, b
++	cp COOP_SYNC2
++	jr z, .next
++	cp COOP_SYNC1
++	ret z ; this may be the real start of a packet
 +	xor a
 +	ld [wCoopRxIndex], a
++	ret
++.next
++	ld hl, wCoopRxIndex
++	inc [hl]
++	ret
++
++.check
++	xor a
++	ld [wCoopRxIndex], a
++	ld hl, wCoopRxStatus
++	call CoopLink_GetCheckByte
++	cp b
++	ret nz
 +	ld a, [wCoopRxStatus]
 +	ld c, a
++	and COOP_VERSION_MASK
++	cp COOP_VERSION
++	ret nz
 +	ld a, [wCoopRxFlags]
 +	ld d, a
 +	ld a, [wCoopRxPicks]
 +	ld e, a
-+	xor c
-+	xor d
-+	cpl
-+	cp b
-+	ret nz
-+	ld a, c
-+	and COOP_VERSION_MASK
-+	cp COOP_VERSION
-+	ret nz
 +	ld a, COOP_ALIVE_FRAMES
 +	ld [wCoopAlive], a
++	ld a, [wCoopRxPlace]
++	ld [wCoopPartnerPlace], a
++	ld a, [wCoopRxPlace + 1]
++	ld [wCoopPartnerPlace + 1], a
 +; b = nonzero if anything differs from the previous packet
 +	ld hl, wCoopLastRxStatus
 +	ld a, [hl]
@@ -450,34 +494,14 @@ index 0000000..5f35ebd
 +	ld [wCoopPartnerPicks], a
 +	ret
 +
-+.sync1
-+	ld a, b
-+	cp COOP_SYNC1
-+	ret nz
-+	jr .next
-+.sync2
-+	ld a, b
-+	cp COOP_SYNC2
-+	jr z, .next
-+	cp COOP_SYNC1
-+	ret z ; this may be the real start of a packet
++; hl = the data bytes of a packet. Returns its check byte in a. Preserves b.
++CoopLink_GetCheckByte:
 +	xor a
-+	ld [wCoopRxIndex], a
-+	ret
-+.status
-+	ld a, b
-+	ld [wCoopRxStatus], a
-+	jr .next
-+.picks
-+	ld a, b
-+	ld [wCoopRxPicks], a
-+	jr .next
-+.flags
-+	ld a, b
-+	ld [wCoopRxFlags], a
-+.next
-+	ld hl, wCoopRxIndex
-+	inc [hl]
++REPT COOP_PACKET_DATA
++	xor [hl]
++	inc hl
++ENDR
++	cpl
 +	ret
 +
 +; Return the next outgoing byte in a.
@@ -490,29 +514,26 @@ index 0000000..5f35ebd
 +	dec a
 +	jr z, .sync2
 +	dec a
-+	jr z, .status
-+	dec a
-+	jr z, .flags
-+	dec a
-+	jr z, .picks
-+; check byte
-+	ld [hl], 0
-+	ld a, [wCoopTxFlags]
-+	ld b, a
-+	ld a, [wCoopTxPicks]
-+	ld c, a
-+	ld a, [wCoopTxStatus]
-+	xor b
-+	xor c
-+	cpl
++	jr z, .snapshot
++	cp COOP_PACKET_DATA
++	jr z, .check
++	ld e, a
++	ld d, 0
++	ld hl, wCoopTxStatus
++	add hl, de
++	ld a, [hl]
 +	ret
++.check
++	ld [hl], 0
++	ld hl, wCoopTxStatus
++	jr CoopLink_GetCheckByte
 +.sync1
 +	ld a, COOP_SYNC1
 +	ret
 +.sync2
 +	ld a, COOP_SYNC2
 +	ret
-+.status
++.snapshot
 +; Snapshot everything, so that the check byte matches what was sent.
 +	ld a, [wCoopMyFlags]
 +	ld [wCoopTxFlags], a
@@ -523,15 +544,374 @@ index 0000000..5f35ebd
 +	ld a, [wCoopMyPicks]
 +	or b
 +	ld [wCoopTxPicks], a
++	call .getPlace
 +	ld a, [wCoopActive]
 +	or COOP_VERSION
 +	ld [wCoopTxStatus], a
 +	ret
-+.flags
-+	ld a, [wCoopTxFlags]
++
++; While taking a step, report where it leads, so that the partner sees it sooner.
++.getPlace
++	ld a, [wSpritePlayerStateData1XStepVector]
++	ld b, a
++	ld a, [wXCoord]
++	call .addStep
++	ld b, a
++	ld a, [wSpritePlayerStateData1FacingDirection] ; 0, 4, 8 or 12
++	and %1100
++	add a
++	add a
++	add a
++	or b
++	ld [wCoopTxPlace], a
++	ld a, [wSpritePlayerStateData1YStepVector]
++	ld b, a
++	ld a, [wYCoord]
++	call .addStep
++	ld b, a
++	call .getMap
++	swap a
++	add a
++	or b
++	ld [wCoopTxPlace + 1], a
 +	ret
-+.picks
-+	ld a, [wCoopTxPicks]
++.addStep
++	ld c, a
++	ld a, [wWalkCounter]
++	and a
++	ld a, c
++	jr z, .standing
++	add b
++.standing
++	and COOP_PLACE_COORD
++	ret
++
++; While maps are being switched, wCurMap and the coordinates don't belong together.
++; CoopUpdatePartnerSprite confirms the map once it is fully loaded.
++.getMap
++	ld a, [wCurMap]
++	ld c, COOP_MAP_FIELD
++	cp PALLET_TOWN
++	jr z, .gotMap
++	ld c, COOP_MAP_BUILDING
++	cp REDS_HOUSE_2F
++	jr nz, .noMap
++.gotMap
++	ld a, [wSprite01StateData2YDisplacement]
++	cp c
++	ret z
++.noMap
++	xor a ; COOP_MAP_NONE
++	ret
+diff --git a/engine/coop/partner_sprite.asm b/engine/coop/partner_sprite.asm
+new file mode 100644
+index 0000000..2a4a2b6
+--- /dev/null
++++ b/engine/coop/partner_sprite.asm
+@@ -0,0 +1,304 @@
++; Shows the partner walking around in the maps that both players share.
++;
++; The partner is an ordinary map object that we steer ourselves. It isn't solid, so
++; that nobody can block a doorway.
++;
++; Some of its sprite state data has a different meaning here:
++;   YDisplacement: the map this is, as COOP_MAP_*. 0 until the map is fully loaded.
++;   XDisplacement: 1 while the partner is on this map
++;   MapY, MapX:    where the partner stands, or where their current step leads
++;   WalkAnimationCounter: how much of the step is left, in units of 2 pixels
++
++DEF COOP_PARTNER_OFFSET EQU COOP_PARTNER_SPRITE * SPRITESTATEDATA1_LENGTH
++
++; Return the current map as COOP_MAP_* in a, and z if it doesn't show the partner.
++CoopGetMap:
++	ld a, [wCurMap]
++	cp PALLET_TOWN
++	jr z, .field
++	cp REDS_HOUSE_2F
++	ld a, COOP_MAP_BUILDING
++	jr z, .done
++	xor a
++.done
++	and a
++	ret
++.field
++	ld a, COOP_MAP_FIELD
++	and a
++	ret
++
++; Called instead of UpdateNPCSprite. a = COOP_MAP_* of this map
++CoopUpdatePartnerSprite:
++	ld [wSprite01StateData2YDisplacement], a
++	ld b, a
++	ld a, [wCoopAlive]
++	and a
++	jp z, .gone
++	ld a, [wCoopPartnerActive]
++	and a
++	jp z, .gone
++	ld a, [wCoopPartnerPlace + 1]
++	ld c, a
++	swap a
++	srl a
++	and %11
++	cp b
++	jp nz, .gone
++	ld a, c
++	and COOP_PLACE_COORD
++	add 4
++	ld d, a ; d = partner's Y
++	ld a, [wCoopPartnerPlace]
++	and COOP_PLACE_COORD
++	add 4
++	ld e, a ; e = partner's X
++
++	ld hl, wSprite01StateData2XDisplacement
++	ld a, [hl]
++	and a
++	jp z, .appear
++	ld a, [wSprite01StateData2WalkAnimationCounter]
++	and a
++	jr nz, .walk
++; b, c = distance to go
++	ld a, [wSprite01StateData2MapY]
++	ld b, a
++	ld a, d
++	sub b
++	ld b, a
++	ld a, [wSprite01StateData2MapX]
++	ld c, a
++	ld a, e
++	sub c
++	ld c, a
++	or b
++	jp z, .stand
++; Jump if it is far away, because we didn't update sprites for a while.
++	ld a, b
++	add 3
++	cp 7
++	jp nc, .appear
++	ld a, c
++	add 3
++	cp 7
++	jp nc, .appear
++; If both axes differ, start with the one that the partner isn't facing.
++	ld a, b
++	and a
++	jr z, .stepX
++	ld a, c
++	and a
++	jr z, .stepY
++	ld a, [wCoopPartnerPlace]
++	bit 6, a ; facing left or right?
++	jr z, .stepX
++.stepY
++	ld a, b
++	ld bc, (1 << 8) | SPRITE_FACING_DOWN
++	bit 7, a
++	jr z, .gotYStep
++	ld bc, (LOW(-1) << 8) | SPRITE_FACING_UP
++.gotYStep
++	ld a, b
++	ld [wSprite01StateData1YStepVector], a
++	xor a
++	ld [wSprite01StateData1XStepVector], a
++	ld hl, wSprite01StateData2MapY
++	jr .startStep
++.stepX
++	ld a, c
++	ld bc, (1 << 8) | SPRITE_FACING_RIGHT
++	bit 7, a
++	jr z, .gotXStep
++	ld bc, (LOW(-1) << 8) | SPRITE_FACING_LEFT
++.gotXStep
++	ld a, b
++	ld [wSprite01StateData1XStepVector], a
++	xor a
++	ld [wSprite01StateData1YStepVector], a
++	ld hl, wSprite01StateData2MapX
++.startStep
++	ld a, [hl]
++	add b
++	ld [hl], a
++	ld a, c
++	ld [wSprite01StateData1FacingDirection], a
++	ld a, 8
++	ld [wSprite01StateData2WalkAnimationCounter], a
++.walk
++; Walk at the player's speed, or twice as fast if the partner is already further on.
++	ld hl, wSprite01StateData2WalkAnimationCounter
++	dec [hl]
++	ld a, [wSprite01StateData2MapY]
++	sub d
++	ld b, a
++	ld a, [wSprite01StateData2MapX]
++	sub e
++	add b ; 0, 1 or -1 while less than two steps behind
++	inc a
++	cp 3
++	jr c, .animate
++	ld a, [hl]
++	and a
++	jr z, .animate
++	dec [hl]
++.animate
++	ld hl, wSprite01StateData1IntraAnimFrameCounter
++	inc [hl]
++	ld a, [hl]
++	cp 4
++	jr c, .draw
++	ld [hl], 0
++	inc l
++	ASSERT wSprite01StateData1IntraAnimFrameCounter + 1 == wSprite01StateData1AnimFrameCounter
++	ld a, [hl]
++	inc a
++	and 3
++	ld [hl], a
++	jr .draw
++
++.appear
++	ld [hl], 1
++	ld a, d
++	ld [wSprite01StateData2MapY], a
++	ld a, e
++	ld [wSprite01StateData2MapX], a
++	xor a
++	ld [wSprite01StateData2WalkAnimationCounter], a
++.stand
++	xor a
++	ld [wSprite01StateData1YStepVector], a
++	ld [wSprite01StateData1XStepVector], a
++	ld [wSprite01StateData1IntraAnimFrameCounter], a
++	ld [wSprite01StateData1AnimFrameCounter], a
++	ld a, [wCoopPartnerPlace]
++	rrca
++	rrca
++	rrca
++	and %1100
++	ld [wSprite01StateData1FacingDirection], a
++
++.draw
++; Work out the position from scratch each time: tiles between us, minus what is left
++; of the partner's step, minus how far we are into our own.
++	ld a, [wSprite01StateData1YStepVector]
++	ld b, a
++	ld a, [wSpritePlayerStateData1YStepVector]
++	ld c, a
++	ld a, [wYCoord]
++	ld d, a
++	ld a, [wSprite01StateData2MapY]
++	call .getPixels
++	jr nc, .hide
++	sub 4
++	ld [wSprite01StateData1YPixels], a
++	ld a, [wSprite01StateData1XStepVector]
++	ld b, a
++	ld a, [wSpritePlayerStateData1XStepVector]
++	ld c, a
++	ld a, [wXCoord]
++	ld d, a
++	ld a, [wSprite01StateData2MapX]
++	call .getPixels
++	jr nc, .hide
++	ld [wSprite01StateData1XPixels], a
++	call .isBehindTextBox
++	jr c, .hide
++	ld a, [wSprite01StateData1FacingDirection]
++	ld b, a
++	ld a, [wSprite01StateData1AnimFrameCounter]
++	add b
++	ld b, a
++	ldh a, [hTilePlayerStandingOn] ; actually which of the loaded pictures to use
++	add b
++	ld [wSprite01StateData1ImageIndex], a
++	ret
++
++.gone
++	xor a
++	ld [wSprite01StateData2XDisplacement], a
++.hide
++	ld a, $ff
++	ld [wSprite01StateData1ImageIndex], a
++	ret
++
++; a = the partner's coordinate + 4, d = ours, b = the partner's step, c = our step
++; Returns the screen position in a, and carry if it is on or near the screen.
++.getPixels
++	sub d
++	add 2
++	cp 13 ; from 6 tiles before us to 6 tiles after us?
++	ret nc
++	sub 2
++	swap a
++	and $f0
++	ld d, a
++	ld a, [wSprite01StateData2WalkAnimationCounter]
++	call .subtractStep
++	ld b, c
++	ld a, [wWalkCounter]
++	and a
++	jr z, .done
++	cpl
++	add 9 ; 8 - wWalkCounter
++	call .subtractStep
++.done
++	ld a, d
++	scf
++	ret
++
++; d -= 2 * a * b, where b is -1, 0 or 1
++.subtractStep
++	add a
++	bit 7, b
++	jr nz, .add
++	bit 0, b
++	ret z
++	cpl
++	inc a
++.add
++	add d
++	ld d, a
++	ret
++
++; Return carry if any tile behind the partner belongs to a text box.
++.isBehindTextBox
++	ld a, [wSprite01StateData1YPixels]
++	add 4
++	cp SCREEN_HEIGHT_PX - 8
++	ret nc
++	and $f8 ; 8 * row
++	ld l, a
++	ld h, 0
++	ld d, h
++	ld e, l
++	add hl, hl
++	add hl, hl
++	add hl, de ; 40 * row
++	srl h
++	rr l
++	ld de, wTileMap
++	add hl, de
++	ld a, [wSprite01StateData1XPixels]
++	cp SCREEN_WIDTH_PX - 8
++	ret nc
++	srl a
++	srl a
++	srl a
++	ld e, a
++	ld d, 0
++	add hl, de
++	call .checkTwoTiles
++	ret c
++	ld de, SCREEN_WIDTH - 1
++	add hl, de
++.checkTwoTiles
++	ld a, [hli]
++	cp MAP_TILESET_SIZE
++	ccf
++	ret c
++	ld a, [hl]
++	cp MAP_TILESET_SIZE
++	ccf
 +	ret
 diff --git a/engine/menus/main_menu.asm b/engine/menus/main_menu.asm
 index 102fafc..574e4d0 100644
@@ -624,6 +1004,57 @@ index b20d490..6d7d08d 100644
  	ld hl, NewGameWarp
  .copyWarpData
  	ld de, wCurMap
+diff --git a/engine/overworld/sprite_collisions.asm b/engine/overworld/sprite_collisions.asm
+index e6d8948..dcd8fd4 100644
+--- a/engine/overworld/sprite_collisions.asm
++++ b/engine/overworld/sprite_collisions.asm
+@@ -39,6 +39,10 @@ UpdateNonPlayerSprite:
+ 	jr nz, .unequal
+ 	jp DoScriptedNPCMovement
+ .unequal
++	cp COOP_PARTNER_OFFSET
++	jp nz, UpdateNPCSprite
++	call CoopGetMap
++	jp nz, CoopUpdatePartnerSprite
+ 	jp UpdateNPCSprite
+ 
+ ; This detects if the current sprite (whose offset is at hCurrentSpriteOffset)
+@@ -118,6 +122,13 @@ DetectCollisionBetweenSprites:
+ 	cp e ; does the loop sprite match the current sprite?
+ 	jp z, .next ; go to the next sprite if they match
+ 
++; co-op: the partner isn't solid
++	ld a, e
++	cp COOP_PARTNER_OFFSET
++	jr nz, .solid
++	call CoopGetMap
++	jp nz, .next
++.solid
+ 	ld d, h
+ 	ld a, [de] ; a = [j#SPRITESTATEDATA1_PICTUREID] (0 if slot is unused)
+ 	and a ; is this sprite slot slot used?
+diff --git a/home/overworld.asm b/home/overworld.asm
+index a25fff0..53082a9 100644
+--- a/home/overworld.asm
++++ b/home/overworld.asm
+@@ -1234,8 +1234,16 @@ CollisionCheckOnLand::
+ 	call IsSpriteInFrontOfPlayer ; check for sprite collisions again? when does the above check fail to detect a sprite collision?
+ 	ldh a, [hTextID]
+ 	and a ; was there a sprite collision?
++	jr z, .noSpriteCollision
++; co-op: the partner isn't solid
++	cp COOP_PARTNER_SPRITE
+ 	jr nz, .collision
+-; if no sprite collision
++	ld a, [wSprite01StateData2YDisplacement] ; COOP_MAP_*, or 8 if this isn't the partner
++	cp COOP_MAP_BUILDING + 1
++	jr nc, .collision
++	xor a
++	ldh [hTextID], a
++.noSpriteCollision
+ 	ld hl, TilePairCollisionsLand
+ 	call CheckForJumpingAndTilePairCollisions
+ 	jr c, .collision
 diff --git a/home/serial.asm b/home/serial.asm
 index f8660b2..6fd58ae 100644
 --- a/home/serial.asm
@@ -740,10 +1171,18 @@ index 1b454a5..76b9751 100644
  	"Stack"
  VRAM
 diff --git a/main.asm b/main.asm
-index 951afdc..f0dc773 100644
+index 951afdc..89ccaaf 100644
 --- a/main.asm
 +++ b/main.asm
-@@ -354,3 +354,8 @@ INCLUDE "data/battle_anims/frame_blocks.asm"
+@@ -13,6 +13,7 @@ INCLUDE "engine/gfx/sprite_oam.asm"
+ INCLUDE "engine/gfx/oam_dma.asm"
+ INCLUDE "engine/link/print_waiting_text.asm"
+ INCLUDE "engine/overworld/sprite_collisions.asm"
++INCLUDE "engine/coop/partner_sprite.asm"
+ INCLUDE "engine/debug/debug_menu.asm"
+ INCLUDE "engine/events/pick_up_item.asm"
+ INCLUDE "engine/overworld/movement.asm"
+@@ -354,3 +355,8 @@ INCLUDE "data/battle_anims/frame_blocks.asm"
  INCLUDE "engine/movie/evolution.asm"
  INCLUDE "engine/overworld/elevator.asm"
  INCLUDE "engine/items/tm_prices.asm"
@@ -810,7 +1249,7 @@ literal 16
 UcmWd-WaZ!o0bYK79)5ly00%e#;Q#;t
 
 diff --git a/ram/wram.asm b/ram/wram.asm
-index 2d3a350..ee4e794 100644
+index 2d3a350..6d84595 100644
 --- a/ram/wram.asm
 +++ b/ram/wram.asm
 @@ -2126,7 +2126,10 @@ wCompletedInGameTradeFlags:: dw
@@ -825,7 +1264,7 @@ index 2d3a350..ee4e794 100644
  
  wCardKeyDoorY:: db
  wCardKeyDoorX:: db
-@@ -2248,6 +2251,35 @@ wBoxMonNicksEnd::
+@@ -2248,6 +2251,39 @@ wBoxMonNicksEnd::
  wBoxDataEnd::
  
  
@@ -838,18 +1277,22 @@ index 2d3a350..ee4e794 100644
 +wCoopInFlight::    db ; 1 = a transfer was started and its byte is not yet handled
 +wCoopTxIndex::     db
 +wCoopRxIndex::     db
-+wCoopTxFlags::     db
++; the packet being sent, and the one being received, in transmission order
 +wCoopTxStatus::    db
++wCoopTxFlags::     db
 +wCoopTxPicks::     db
++wCoopTxPlace::     ds 2
 +wCoopRxStatus::    db
 +wCoopRxFlags::     db
 +wCoopRxPicks::     db
++wCoopRxPlace::     ds 2
 +wCoopLastRxStatus:: db
 +wCoopLastRxFlags:: db
 +wCoopLastRxPicks:: db
 +wCoopPartnerLive:: db ; partner's flags, as last accepted from the link
 +wCoopPartnerPicks:: db ; partner's picks byte, as last accepted from the link
 +wCoopPartnerActive:: db ; nonzero = the partner is in the game, not at the title screen
++wCoopPartnerPlace:: ds 2 ; where the partner stands
 +wCoopMyPicks::     db ; our claimed starter; the echo bits are added when sending
 +wCoopMyFlags::     db ; our flags, sent to the partner
 +wCoopActive::      db ; 1 once we are in the game, so our flags are meaningful
@@ -862,10 +1305,10 @@ index 2d3a350..ee4e794 100644
  
  ; the stack grows downward
 diff --git a/scripts/PalletTown.asm b/scripts/PalletTown.asm
-index b2845fe..67b96d8 100644
+index b2845fe..d1f2c02 100644
 --- a/scripts/PalletTown.asm
 +++ b/scripts/PalletTown.asm
-@@ -1,216 +1,15 @@
+@@ -1,216 +1,20 @@
 -PalletTown_Script:
 -	CheckEvent EVENT_GOT_POKEBALLS_FROM_OAK
 -	jr z, .next
@@ -1078,11 +1521,15 @@ index b2845fe..67b96d8 100644
 -PalletTownSignText:
 -	text_far _PalletTownSignText
 -	text_end
--
++	dw_const CoopFieldPartnerText, TEXT_COOPFIELD_PARTNER
++	dw_const CoopFieldSignText, TEXT_COOPFIELD_SIGN
+ 
 -PalletTownPlayersHouseSignText:
 -	text_far _PalletTownPlayersHouseSignText
 -	text_end
-+	dw_const CoopFieldSignText, TEXT_COOPFIELD_SIGN
++CoopFieldPartnerText:
++	text "It's your partner!"
++	done
  
 -PalletTownRivalsHouseSignText:
 -	text_far _PalletTownRivalsHouseSignText
@@ -1288,10 +1735,10 @@ index a91ede8..7d63fea 100644
 -	text_far _RedsHouse1FTVWrongSideText
 -	text_end
 diff --git a/scripts/RedsHouse2F.asm b/scripts/RedsHouse2F.asm
-index 9b2575b..393a45a 100644
+index 9b2575b..66605e6 100644
 --- a/scripts/RedsHouse2F.asm
 +++ b/scripts/RedsHouse2F.asm
-@@ -1,27 +1,451 @@
+@@ -1,27 +1,456 @@
 +; The starter building. It replaces Red's bedroom, so that a new game starts here.
 +;
 +; Lobby:        the door opens once the partner is connected and in the game.
@@ -1366,6 +1813,7 @@ index 9b2575b..393a45a 100644
  
  RedsHouse2F_TextPointers:
  	def_text_pointers
++	dw_const CoopStartPartnerText,        TEXT_COOPSTART_PARTNER
 +	dw_const CoopStartLinkGuideText,      TEXT_COOPSTART_LINK_GUIDE
 +	dw_const CoopStartBall1Text,          TEXT_COOPSTART_BALL_1
 +	dw_const CoopStartBall2Text,          TEXT_COOPSTART_BALL_2
@@ -1471,10 +1919,10 @@ index 9b2575b..393a45a 100644
 +CoopStartUpdateBalls:
 +; Show every ball first, in case the partner restarted and gave one back.
 +	ld a, COOPSTART_BALL_Y + 4
-+	ld [wSprite02StateData2MapY], a
 +	ld [wSprite03StateData2MapY], a
 +	ld [wSprite04StateData2MapY], a
-+	ASSERT COOPSTART_BALL_1 == 2
++	ld [wSprite05StateData2MapY], a
++	ASSERT COOPSTART_BALL_1 == 3
 +	ld a, [wCoopMyPicks]
 +	call .hideBall
 +	call CoopPartnerReady
@@ -1593,6 +2041,10 @@ index 9b2575b..393a45a 100644
 +.fine
 +	xor a
 +	ret
++
++CoopStartPartnerText:
++	text "It's your partner!"
++	done
 +
 +CoopStartPartnerArrivedText:
 +	text "Your partner is"

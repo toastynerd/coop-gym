@@ -6,6 +6,8 @@ A prototype co-op game for two **original Game Boys** joined by a normal link ca
 2. **Starter room.** Choose Charmander, Squirtle or Bulbasaur. You can't both have the same one.
 3. **Field.** Leave the building once you have a starter. There's nothing else out here yet.
 
+In the building and the field you see your partner walking around. You can walk through each other, so nobody can block a door.
+
 The link runs in the background while you walk, battle and use menus. If the cable comes out, keep playing: it reconnects by itself when plugged back in.
 
 There is also a **gym**, which nothing leads to at the moment. Each player has their own copy, and beating a trainer opens a door in your **partner's** game, not yours, so the only way through is to help each other.
@@ -25,7 +27,7 @@ Click a window to control that player.
 | X / Z | A / B |
 | Return / Backspace | Start / Select |
 | Tab | Switch to the other player |
-| C | Unplug or replug the link cable |
+| Cmd+U | Unplug or replug the link cable (the windows get a red border while unplugged) |
 | Space (hold) | Fast-forward |
 
 Choose **NEW GAME** in both windows and pick a name. Use Start → SAVE in the game to save; closing the windows without it loses progress.
@@ -56,13 +58,14 @@ The game code is [pokered](https://github.com/pret/pokered) plus `patches/coop.p
 | `vendor/pokered/scripts/PalletTown.asm` | The field (it replaces Pallet Town) |
 | `vendor/pokered/scripts/RedsHouse1F.asm` | The unused gym (it replaces the ground floor of Red's house). To use it, point a warp at `REDS_HOUSE_1F, 1` |
 | `vendor/pokered/data/maps/objects/` | Warps, signs and where the characters stand, in files of the same names |
+| `vendor/pokered/engine/coop/partner_sprite.asm` | Showing the partner |
 | `player/play.c` | The two-window player |
 | `linktest/` | Automated tests |
 | `docs/feasibility.md` | The original research, about a Raspberry Pi server design |
 
 ## How the link works
 
-Each Game Boy continuously repeats its complete progress in a 6-byte packet, one byte per frame. Nothing is acknowledged or resent: a lost byte is simply replaced by the next packet. The two units take random turns offering to run the clock until one leads and the other follows.
+Each Game Boy continuously repeats its complete progress and position in an 8-byte packet, one byte per frame. Nothing is acknowledged or resent: a lost byte is simply replaced by the next packet. The two units take random turns offering to run the clock until one leads and the other follows.
 
 Choosing a starter is the one thing that needs agreement. A Game Boy announces its claim, then waits until its partner's packets confirm having seen it. If both claim the same one at once, the unit running the clock wins.
 
@@ -78,7 +81,8 @@ The tests run two emulated Game Boys with scripted players. They cover the lobby
 ## Prototype limits
 
 - If two saves that weren't made together own the same starter, the lobby door stays shut until one player starts a new game.
-- You can't see your partner on screen.
+- Your partner freezes on your screen while you have a menu or text box open, then catches up.
+- Everyone sees themselves as Red and their partner as Blue.
 - The Cable Club (normal trading and battling) is disabled.
 
 ## Legal

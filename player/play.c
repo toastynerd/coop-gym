@@ -61,7 +61,7 @@ static void set_titles(void)
 {
     for (int i = 0; i < 2; i++) {
         char t[80];
-        snprintf(t, sizeof t, "Player %d%s%s", i + 1, i == focus ? " (active)" : "", cable ? "" : " - cable unplugged");
+        snprintf(t, sizeof t, "Player %d%s%s", i + 1, i == focus ? " (active)" : "", cable ? "" : " - CABLE UNPLUGGED (Cmd+U to reconnect)");
         SDL_SetWindowTitle(players[i].win, t);
     }
 }
@@ -120,7 +120,7 @@ static void run_frame(void)
     for (double t = 0; t < FRAME;) {
         unsigned c = GB_run(players[0].gb);
         t += c;
-        debt += c;
+        debt += c * 1.00002; // no two real Game Boys run at exactly the same speed
         while (debt > 0) debt -= GB_run(players[1].gb);
     }
 }
@@ -137,6 +137,9 @@ int main(int argc, char **argv)
     for (int i = 1; i >= 0; i--) open_player(i, argv[1], argv[2], argv[3 + i]);
     SDL_RaiseWindow(players[0].win);
     set_titles();
+    // Nor are they switched on at the same instant. The link takes random turns to decide which
+    // one leads, which can't work if both make identical choices.
+    for (double t = 0; t < 7.3 * FRAME;) t += GB_run(players[0].gb);
 
     double next = SDL_GetPerformanceCounter(), step = SDL_GetPerformanceFrequency() * (double)FRAME / 8388608;
     bool quit = false;
@@ -152,10 +155,12 @@ int main(int argc, char **argv)
             else if ((e.type == SDL_KEYDOWN || e.type == SDL_KEYUP) && !e.key.repeat) {
                 bool down = e.type == SDL_KEYDOWN;
                 int i = e.key.windowID == SDL_GetWindowID(players[1].win), b = button(e.key.keysym.scancode);
-                if (e.key.keysym.mod & KMOD_GUI) continue; // leave Cmd shortcuts alone
+                if (e.key.keysym.mod & KMOD_GUI) { // not a plain key, as those get hit when typing a name
+                    if (down && e.key.keysym.scancode == SDL_SCANCODE_U) { cable = !cable; set_titles(); }
+                    continue;
+                }
                 if (b >= 0) GB_set_key_state(players[i].gb, b, down);
                 else if (down && e.key.keysym.scancode == SDL_SCANCODE_TAB) { release_keys(i); SDL_RaiseWindow(players[!i].win); }
-                else if (down && e.key.keysym.scancode == SDL_SCANCODE_C) { cable = !cable; set_titles(); }
             }
         }
         run_frame();
@@ -166,6 +171,11 @@ int main(int argc, char **argv)
             SDL_UpdateTexture(p->tex, NULL, p->front, W * 4);
             SDL_RenderClear(p->ren);
             SDL_RenderCopy(p->ren, p->tex, NULL, NULL);
+            if (!cable) { // a red border
+                SDL_SetRenderDrawColor(p->ren, 220, 0, 0, 255);
+                SDL_RenderFillRects(p->ren, (SDL_Rect[]){{0, 0, W, 4}, {0, H - 4, W, 4}, {0, 0, 4, H}, {W - 4, 0, 4, H}}, 4);
+                SDL_SetRenderDrawColor(p->ren, 0, 0, 0, 255);
+            }
             SDL_RenderPresent(p->ren);
         }
         bool fast = SDL_GetKeyboardState(NULL)[SDL_SCANCODE_SPACE];

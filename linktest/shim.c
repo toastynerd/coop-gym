@@ -68,5 +68,18 @@ void unit_run(pair_t *p, int i, double cycles) { double t = 0; while (t < cycles
 void pair_render(pair_t *p, int on) { for (int i = 0; i < 2; i++) GB_set_rendering_disabled(p->u[i].gb, !on); }
 void unit_key(pair_t *p, int i, int key, int down) { GB_set_key_state(p->u[i].gb, key, down); }
 int unit_read(pair_t *p, int i, int addr) { return GB_safe_read_memory(p->u[i].gb, addr); }
-void unit_write(pair_t *p, int i, int addr, int v) { GB_write_memory(p->u[i].gb, addr, v); }
+void unit_write(pair_t *p, int i, int addr, int v)
+{
+    GB_gameboy_t *gb = p->u[i].gb;
+    if (addr >= 0xC000 && addr < 0xD000) { // directly, as normal writes are ignored during OAM DMA
+        ((uint8_t *)GB_get_direct_access(gb, GB_DIRECT_ACCESS_RAM, NULL, NULL))[addr - 0xC000] = v;
+    }
+    else if (addr >= 0xD000 && addr < 0xE000) {
+        size_t size; uint16_t bank;
+        uint8_t *ram = GB_get_direct_access(gb, GB_DIRECT_ACCESS_RAM, &size, &bank);
+        ram[(bank ? bank : 1) * 0x1000 + addr - 0xD000] = v;
+    }
+    else GB_write_memory(gb, addr, v);
+}
 uint32_t *unit_pixels(pair_t *p, int i) { return p->u[i].px; }
+int unit_load_battery(pair_t *p, int i, const char *path) { return GB_load_battery(p->u[i].gb, path); }
