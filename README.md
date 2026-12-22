@@ -2,7 +2,13 @@
 
 A prototype co-op game for two **original Game Boys** joined by a normal link cable, built on the Pokémon Red engine.
 
-Each player has their own copy of a small gym. Beating a trainer opens a door in your **partner's** game, not yours, so the only way through is to help each other. The link runs in the background while you walk, battle and use menus. If the cable comes out, keep playing: progress catches up when it's plugged back in.
+1. **Lobby.** You start here for a new game or a continue. The door opens once your partner is connected and in the game.
+2. **Starter room.** Choose Charmander, Squirtle or Bulbasaur. You can't both have the same one.
+3. **Field.** Leave the building once you have a starter. There's nothing else out here yet.
+
+The link runs in the background while you walk, battle and use menus. If the cable comes out, keep playing: it reconnects by itself when plugged back in.
+
+There is also a **gym**, which nothing leads to at the moment. Each player has their own copy, and beating a trainer opens a door in your **partner's** game, not yours, so the only way through is to help each other.
 
 ## Play on a Mac
 
@@ -22,7 +28,7 @@ Click a window to control that player.
 | C | Unplug or replug the link cable |
 | Space (hold) | Fast-forward |
 
-Choose **NEW GAME** in both windows. Use Start → SAVE in the game to save; closing the windows without it loses progress.
+Choose **NEW GAME** in both windows and pick a name. Use Start → SAVE in the game to save; closing the windows without it loses progress.
 
 - `./play.sh --fresh` deletes both players' saves first.
 - `./play.sh --color` emulates a Game Boy Color.
@@ -46,28 +52,32 @@ The game code is [pokered](https://github.com/pret/pokered) plus `patches/coop.p
 | Where | What |
 |---|---|
 | `vendor/pokered/engine/coop/coop_link.asm` | The link protocol |
-| `vendor/pokered/scripts/RedsHouse2F.asm` | The gym: starter, doors and dialogue (it replaces Red's bedroom) |
-| `vendor/pokered/data/maps/objects/RedsHouse2F.asm` | Where the characters stand |
+| `vendor/pokered/scripts/RedsHouse2F.asm` | The starter building: lobby, starters and doors (it replaces Red's bedroom) |
+| `vendor/pokered/scripts/PalletTown.asm` | The field (it replaces Pallet Town) |
+| `vendor/pokered/scripts/RedsHouse1F.asm` | The unused gym (it replaces the ground floor of Red's house). To use it, point a warp at `REDS_HOUSE_1F, 1` |
+| `vendor/pokered/data/maps/objects/` | Warps, signs and where the characters stand, in files of the same names |
 | `player/play.c` | The two-window player |
 | `linktest/` | Automated tests |
 | `docs/feasibility.md` | The original research, about a Raspberry Pi server design |
 
 ## How the link works
 
-Each Game Boy continuously repeats its complete progress in a 5-byte packet, one byte per frame. Nothing is acknowledged or resent: a lost byte is simply replaced by the next packet. The two units take random turns offering to run the clock until one leads and the other follows.
+Each Game Boy continuously repeats its complete progress in a 6-byte packet, one byte per frame. Nothing is acknowledged or resent: a lost byte is simply replaced by the next packet. The two units take random turns offering to run the clock until one leads and the other follows.
+
+Choosing a starter is the one thing that needs agreement. A Game Boy announces its claim, then waits until its partner's packets confirm having seen it. If both claim the same one at once, the unit running the clock wins.
 
 ## Test
 
 ```
-python3 linktest/test_link.py            # everything, about 20 seconds
+python3 linktest/test_link.py            # everything, under a minute
 python3 linktest/test_link.py blackout   # one test
 ```
 
-The tests run two emulated Game Boys with scripted players. They cover full playthroughs, unplugging mid-battle, flickering cables, lost interrupts, losing a battle and power cycling.
+The tests run two emulated Game Boys with scripted players. They cover the lobby, starters and field, full playthroughs of the gym, unplugging mid-battle, flickering cables, lost interrupts, losing a battle, power cycling, and both players grabbing the same starter at once.
 
 ## Prototype limits
 
-- Both players get a level 15 Charmander.
+- If two saves that weren't made together own the same starter, the lobby door stays shut until one player starts a new game.
 - You can't see your partner on screen.
 - The Cable Club (normal trading and battling) is disabled.
 

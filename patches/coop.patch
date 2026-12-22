@@ -1,22 +1,40 @@
 diff --git a/constants/coop_constants.asm b/constants/coop_constants.asm
 new file mode 100644
-index 0000000..1eb4719
+index 0000000..916c983
 --- /dev/null
 +++ b/constants/coop_constants.asm
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,31 @@
 +; co-op link (see engine/coop/coop_link.asm)
 +DEF COOP_SYNC1             EQU $A5
 +DEF COOP_SYNC2             EQU $3C
-+DEF COOP_VERSION           EQU $10 ; change this whenever the packet format changes
++DEF COOP_VERSION           EQU $20 ; change this whenever the packet format changes
 +DEF COOP_VERSION_MASK      EQU $f0
 +DEF COOP_ALIVE_FRAMES      EQU 90  ; link counts as down after this long without a packet
 +DEF COOP_ROLE_MIN_FRAMES   EQU 20
 +DEF COOP_ROLE_RANDOM_MASK  EQU %00011111
 +
++; "picks" byte: which starter each player has claimed (see CoopClaimStarter)
++; bits 0-1: the sender's claimed starter, 0 = none
++; bit 2:    the claim is final
++; bit 3:    changes with every new claim, to tell an old echo from a new one
++; bits 4-7: bits 0, 1 and 3 of the sender's view of the receiver's claim
++DEF COOP_PICK_STARTER      EQU %00000011
++DEF BIT_COOP_PICK_FINAL    EQU 2
++DEF COOP_PICK_SEQUENCE     EQU %00001000
++DEF COOP_PICK_ID           EQU COOP_PICK_STARTER | COOP_PICK_SEQUENCE
++
++	const_def 1
++	const COOP_STARTER_CHARMANDER ; 1
++	const COOP_STARTER_SQUIRTLE   ; 2
++	const COOP_STARTER_BULBASAUR  ; 3
++
 +; bits of wCoopMyFlags, wCoopPartnerLive and wCoopPartnerFlags
 +	const_def
 +	const BIT_COOP_BEAT_TRAINER_1 ; 0
 +	const BIT_COOP_BEAT_TRAINER_2 ; 1
++; wCoopDoorsShown uses the bits above for the gym's doors, and also these
++	const BIT_COOP_LOBBY_DOOR     ; 2
++	const BIT_COOP_STARTER_DOOR   ; 3
 diff --git a/constants/event_constants.asm b/constants/event_constants.asm
 index 7f4213f..ad8cab1 100644
 --- a/constants/event_constants.asm
@@ -35,15 +53,17 @@ index 7f4213f..ad8cab1 100644
  	const_next $A00
  DEF NUM_EVENTS EQU const_value
 diff --git a/constants/map_constants.asm b/constants/map_constants.asm
-index fe0bd9f..df133f3 100644
+index fe0bd9f..dbeeb72 100644
 --- a/constants/map_constants.asm
 +++ b/constants/map_constants.asm
-@@ -67,7 +67,7 @@ DEF FIRST_ROUTE_MAP EQU const_value
+@@ -66,8 +66,8 @@ DEF FIRST_ROUTE_MAP EQU const_value
+ 	map_const ROUTE_25,                      30,  9 ; $24
  
  DEF FIRST_INDOOR_MAP EQU const_value
- 	map_const REDS_HOUSE_1F,                  4,  4 ; $25
+-	map_const REDS_HOUSE_1F,                  4,  4 ; $25
 -	map_const REDS_HOUSE_2F,                  4,  4 ; $26
-+	map_const REDS_HOUSE_2F,                  5, 10 ; $26
++	map_const REDS_HOUSE_1F,                  5, 10 ; $25
++	map_const REDS_HOUSE_2F,                  5,  7 ; $26
  	map_const BLUES_HOUSE,                    4,  4 ; $27
  	map_const OAKS_LAB,                       5,  6 ; $28
  	end_indoor_group PALLET_TOWN
@@ -60,6 +80,23 @@ index 89c7492..6fc9227 100644
  	db -1 ; end
  
  	hidden_events_for BLUES_HOUSE
+diff --git a/data/maps/headers/PalletTown.asm b/data/maps/headers/PalletTown.asm
+index fa6049c..993a5c5 100644
+--- a/data/maps/headers/PalletTown.asm
++++ b/data/maps/headers/PalletTown.asm
+@@ -1,4 +1,2 @@
+ 	map_header PalletTown, PALLET_TOWN, OVERWORLD
+-	connection north, Route1, ROUTE_1, 0
+-	connection south, Route21, ROUTE_21, 0
+ 	end_map_header
+diff --git a/data/maps/headers/RedsHouse1F.asm b/data/maps/headers/RedsHouse1F.asm
+index 751e7b0..28309bc 100644
+--- a/data/maps/headers/RedsHouse1F.asm
++++ b/data/maps/headers/RedsHouse1F.asm
+@@ -1,2 +1,2 @@
+-	map_header RedsHouse1F, REDS_HOUSE_1F, REDS_HOUSE_1
++	map_header RedsHouse1F, REDS_HOUSE_1F, GYM
+ 	end_map_header
 diff --git a/data/maps/headers/RedsHouse2F.asm b/data/maps/headers/RedsHouse2F.asm
 index 898fb01..7bfee9c 100644
 --- a/data/maps/headers/RedsHouse2F.asm
@@ -68,17 +105,89 @@ index 898fb01..7bfee9c 100644
 -	map_header RedsHouse2F, REDS_HOUSE_2F, REDS_HOUSE_2
 +	map_header RedsHouse2F, REDS_HOUSE_2F, GYM
  	end_map_header
-diff --git a/data/maps/objects/RedsHouse2F.asm b/data/maps/objects/RedsHouse2F.asm
-index 4a193d3..7e31b8f 100644
---- a/data/maps/objects/RedsHouse2F.asm
-+++ b/data/maps/objects/RedsHouse2F.asm
-@@ -1,11 +1,21 @@
-+; Co-op arena. It replaces Red's bedroom, so that a new game starts here.
-+	object_const_def
+diff --git a/data/maps/objects/PalletTown.asm b/data/maps/objects/PalletTown.asm
+index 91516b6..75eea5f 100644
+--- a/data/maps/objects/PalletTown.asm
++++ b/data/maps/objects/PalletTown.asm
+@@ -1,25 +1,16 @@
++; The field outside the starter building. It replaces Pallet Town.
+ 	object_const_def
+-	const_export PALLETTOWN_OAK
+-	const_export PALLETTOWN_GIRL
+-	const_export PALLETTOWN_FISHER
++	const_export PALLETTOWN_OAK ; unused, but other maps' scripts refer to it
+ 
+ PalletTown_Object:
+-	db $b ; border block
++	db $f ; border block
+ 
+ 	def_warp_events
+-	warp_event  5,  5, REDS_HOUSE_1F, 1
+-	warp_event 13,  5, BLUES_HOUSE, 1
+-	warp_event 12, 11, OAKS_LAB, 2
++	warp_event  9,  9, REDS_HOUSE_2F, 1
+ 
+ 	def_bg_events
+-	bg_event 13, 13, TEXT_PALLETTOWN_OAKSLAB_SIGN
+-	bg_event  7,  9, TEXT_PALLETTOWN_SIGN
+-	bg_event  3,  5, TEXT_PALLETTOWN_PLAYERSHOUSE_SIGN
+-	bg_event 11,  5, TEXT_PALLETTOWN_RIVALSHOUSE_SIGN
++	bg_event  7,  9, TEXT_COOPFIELD_SIGN
+ 
+ 	def_object_events
+-	object_event  8,  5, SPRITE_OAK, STAY, NONE, TEXT_PALLETTOWN_OAK
+-	object_event  3,  8, SPRITE_GIRL, WALK, ANY_DIR, TEXT_PALLETTOWN_GIRL
+-	object_event 11, 14, SPRITE_FISHER, WALK, ANY_DIR, TEXT_PALLETTOWN_FISHER
+ 
+ 	def_warps_to PALLET_TOWN
+diff --git a/data/maps/objects/RedsHouse1F.asm b/data/maps/objects/RedsHouse1F.asm
+index bfb294b..85e791a 100644
+--- a/data/maps/objects/RedsHouse1F.asm
++++ b/data/maps/objects/RedsHouse1F.asm
+@@ -1,18 +1,22 @@
++; The co-op gym. It replaces the ground floor of Red's house.
++; Nothing leads here yet: to use it, point a warp at REDS_HOUSE_1F, 1.
+ 	object_const_def
+-	const_export REDSHOUSE1F_MOM
 +	const_export COOPARENA_TRAINER_1
 +	const_export COOPARENA_TRAINER_2
-+	const_export COOPARENA_LINK_GUIDE
 +	const_export COOPARENA_GOAL
+ 
+ RedsHouse1F_Object:
+-	db $a ; border block
++	db $3 ; border block
+ 
+ 	def_warp_events
+-	warp_event  2,  7, LAST_MAP, 1
+-	warp_event  3,  7, LAST_MAP, 1
+-	warp_event  7,  1, REDS_HOUSE_2F, 1
++	warp_event  4, 19, LAST_MAP, 1
++	warp_event  5, 19, LAST_MAP, 1
+ 
+ 	def_bg_events
+-	bg_event  3,  1, TEXT_REDSHOUSE1F_TV
+ 
+ 	def_object_events
+-	object_event  5,  4, SPRITE_MOM, STAY, LEFT, TEXT_REDSHOUSE1F_MOM
++	object_event  4, 13, SPRITE_YOUNGSTER, STAY, DOWN, TEXT_COOPARENA_TRAINER_1, OPP_BUG_CATCHER, 1
++	object_event  4,  7, SPRITE_COOLTRAINER_F, STAY, DOWN, TEXT_COOPARENA_TRAINER_2, OPP_LASS, 5
++	object_event  4,  2, SPRITE_GIRL, STAY, DOWN, TEXT_COOPARENA_GOAL
+ 
+ 	def_warps_to REDS_HOUSE_1F
+diff --git a/data/maps/objects/RedsHouse2F.asm b/data/maps/objects/RedsHouse2F.asm
+index 4a193d3..290b9ce 100644
+--- a/data/maps/objects/RedsHouse2F.asm
++++ b/data/maps/objects/RedsHouse2F.asm
+@@ -1,11 +1,27 @@
++; The starter building. It replaces Red's bedroom, so that a new game starts here.
++; From top to bottom: the lobby, the starter room, and the exit to the field.
++	object_const_def
++	const_export COOPSTART_LINK_GUIDE
++	const_export COOPSTART_BALL_1
++	const_export COOPSTART_BALL_2
++	const_export COOPSTART_BALL_3
++
++DEF COOPSTART_BALL_Y EQU 10
 +
  RedsHouse2F_Object:
 -	db $a ; border block
@@ -86,48 +195,84 @@ index 4a193d3..7e31b8f 100644
  
  	def_warp_events
 -	warp_event  7,  1, REDS_HOUSE_1F, 3
++	warp_event  4, 13, LAST_MAP, 1
++	warp_event  5, 13, LAST_MAP, 1
  
  	def_bg_events
  
  	def_object_events
-+	object_event  4, 13, SPRITE_YOUNGSTER, STAY, DOWN, TEXT_COOPARENA_TRAINER_1, OPP_BUG_CATCHER, 1
-+	object_event  4,  7, SPRITE_COOLTRAINER_F, STAY, DOWN, TEXT_COOPARENA_TRAINER_2, OPP_LASS, 5
-+	object_event  7, 17, SPRITE_GYM_GUIDE, STAY, LEFT, TEXT_COOPARENA_LINK_GUIDE
-+	object_event  4,  2, SPRITE_GIRL, STAY, DOWN, TEXT_COOPARENA_GOAL
++	object_event  7,  3, SPRITE_GYM_GUIDE, STAY, LEFT, TEXT_COOPSTART_LINK_GUIDE
++; in the order of the COOP_STARTER_* constants
++	object_event  2, COOPSTART_BALL_Y, SPRITE_POKE_BALL, STAY, NONE, TEXT_COOPSTART_BALL_1
++	object_event  5, COOPSTART_BALL_Y, SPRITE_POKE_BALL, STAY, NONE, TEXT_COOPSTART_BALL_2
++	object_event  8, COOPSTART_BALL_Y, SPRITE_POKE_BALL, STAY, NONE, TEXT_COOPSTART_BALL_3
  
  	def_warps_to REDS_HOUSE_2F
 diff --git a/data/maps/songs.asm b/data/maps/songs.asm
-index bb62b55..30616d5 100644
+index bb62b55..b517a4d 100644
 --- a/data/maps/songs.asm
 +++ b/data/maps/songs.asm
-@@ -38,7 +38,7 @@ MapSongBanks::
+@@ -37,8 +37,8 @@ MapSongBanks::
+ 	db MUSIC_INDIGO_PLATEAU, BANK(Music_IndigoPlateau) ; ROUTE_23
  	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_24
  	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_25
- 	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; REDS_HOUSE_1F
+-	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; REDS_HOUSE_1F
 -	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; REDS_HOUSE_2F
++	db MUSIC_GYM, BANK(Music_Gym) ; REDS_HOUSE_1F
 +	db MUSIC_GYM, BANK(Music_Gym) ; REDS_HOUSE_2F
  	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; BLUES_HOUSE
  	db MUSIC_OAKS_LAB, BANK(Music_OaksLab) ; OAKS_LAB
  	db MUSIC_POKECENTER, BANK(Music_Pokecenter) ; VIRIDIAN_POKECENTER
 diff --git a/data/maps/special_warps.asm b/data/maps/special_warps.asm
-index 28cdbf6..bddfa1b 100644
+index 28cdbf6..4f7bbb5 100644
 --- a/data/maps/special_warps.asm
 +++ b/data/maps/special_warps.asm
-@@ -45,7 +45,7 @@ MACRO special_warp_spec
+@@ -44,8 +44,10 @@ MACRO special_warp_spec
+ 	db \4
  ENDM
  
- NewGameWarp:
+-NewGameWarp:
 -	special_warp_spec REDS_HOUSE_2F, 3, 6, REDS_HOUSE_2
-+	special_warp_spec REDS_HOUSE_2F, 4, 18, GYM
++NewGameWarp: ; the co-op lobby
++	special_warp_spec REDS_HOUSE_2F, 4, 3, GYM
++CoopGymWarp: ; the entrance of the co-op gym
++	special_warp_spec REDS_HOUSE_1F, 4, 18, GYM
  TradeCenterPlayerWarp:
  	special_warp_spec TRADE_CENTER,  3, 4, CLUB
  TradeCenterFriendWarp:
+diff --git a/data/maps/toggleable_objects.asm b/data/maps/toggleable_objects.asm
+index 90f9e68..df8e55e 100644
+--- a/data/maps/toggleable_objects.asm
++++ b/data/maps/toggleable_objects.asm
+@@ -43,7 +43,7 @@ ToggleableObjectStates:
+ 	table_width 3
+ 
+ 	toggleable_objects_for PALLET_TOWN
+-	toggle_object_state PALLETTOWN_OAK, OFF
++	toggle_object_state PALLETTOWN_OAK, ON ; unused
+ 
+ 	toggleable_objects_for VIRIDIAN_CITY
+ 	toggle_object_state VIRIDIANCITY_OLD_MAN_SLEEPY, ON
+diff --git a/data/trainers/parties.asm b/data/trainers/parties.asm
+index fd5d6a3..b346a53 100644
+--- a/data/trainers/parties.asm
++++ b/data/trainers/parties.asm
+@@ -131,6 +131,9 @@ LassData:
+ ; Celadon Gym
+ 	db 23, BELLSPROUT, WEEPINBELL, 0
+ 	db 23, ODDISH, GLOOM, 0
++; Co-op gym, against Squirtle and Bulbasaur
++	db 11, GROWLITHE, VULPIX, 0
++	db 11, POLIWAG, GOLDEEN, 0
+ 
+ SailorData:
+ ; SS Anne Stern
 diff --git a/engine/coop/coop_link.asm b/engine/coop/coop_link.asm
 new file mode 100644
-index 0000000..7da79c9
+index 0000000..5f35ebd
 --- /dev/null
 +++ b/engine/coop/coop_link.asm
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,260 @@
 +; Background co-op link.
 +;
 +; Both Game Boys run the same ROM. Each one repeats its complete co-op progress
@@ -140,11 +285,12 @@ index 0000000..7da79c9
 +; The clock master sends one byte per frame from VBlank. The clock slave only
 +; re-arms its port, from the serial interrupt.
 +;
-+; Packet: SYNC1, SYNC2, status, flags, check
++; Packet: SYNC1, SYNC2, status, flags, picks, check
 +;   status = COOP_VERSION | (1 if the sender is in the co-op map/game)
 +;   flags  = trainers the sender has beaten, one bit each
-+;   check  = ~(status ^ flags)
-+; Two identical packets in a row are required before flags are accepted, because
++;   picks  = starter claims, see constants/coop_constants.asm
++;   check  = ~(status ^ flags ^ picks)
++; Two identical packets in a row are required before they are accepted, because
 +; accepting a corrupt packet would permanently open a door.
 +
 +; Called every frame from VBlank, with interrupts disabled.
@@ -251,6 +397,8 @@ index 0000000..7da79c9
 +	jr z, .status
 +	dec a
 +	jr z, .flags
++	dec a
++	jr z, .picks
 +
 +; check byte
 +	xor a
@@ -258,7 +406,11 @@ index 0000000..7da79c9
 +	ld a, [wCoopRxStatus]
 +	ld c, a
 +	ld a, [wCoopRxFlags]
++	ld d, a
++	ld a, [wCoopRxPicks]
++	ld e, a
 +	xor c
++	xor d
 +	cpl
 +	cp b
 +	ret nz
@@ -268,16 +420,34 @@ index 0000000..7da79c9
 +	ret nz
 +	ld a, COOP_ALIVE_FRAMES
 +	ld [wCoopAlive], a
-+	bit 0, c
-+	ret z ; partner is at the title screen or a menu before the game
-+	ld a, [wCoopRxFlags]
++; b = nonzero if anything differs from the previous packet
++	ld hl, wCoopLastRxStatus
++	ld a, [hl]
++	xor c
 +	ld b, a
-+	ld a, [wCoopLastRxFlags]
-+	cp b
-+	ld a, b
-+	ld [wCoopLastRxFlags], a
++	ld a, c
++	ld [hli], a
++	ASSERT wCoopLastRxStatus + 1 == wCoopLastRxFlags
++	ld a, [hl]
++	xor d
++	or b
++	ld b, a
++	ld a, d
++	ld [hli], a
++	ASSERT wCoopLastRxFlags + 1 == wCoopLastRxPicks
++	ld a, [hl]
++	xor e
++	or b
++	ld [hl], e
 +	ret nz
++	ld a, c
++	and 1
++	ld [wCoopPartnerActive], a
++	ret z ; partner is at the title screen or a menu before the game
++	ld a, d
 +	ld [wCoopPartnerLive], a
++	ld a, e
++	ld [wCoopPartnerPicks], a
 +	ret
 +
 +.sync1
@@ -297,6 +467,10 @@ index 0000000..7da79c9
 +.status
 +	ld a, b
 +	ld [wCoopRxStatus], a
++	jr .next
++.picks
++	ld a, b
++	ld [wCoopRxPicks], a
 +	jr .next
 +.flags
 +	ld a, b
@@ -319,12 +493,17 @@ index 0000000..7da79c9
 +	jr z, .status
 +	dec a
 +	jr z, .flags
++	dec a
++	jr z, .picks
 +; check byte
 +	ld [hl], 0
 +	ld a, [wCoopTxFlags]
 +	ld b, a
++	ld a, [wCoopTxPicks]
++	ld c, a
 +	ld a, [wCoopTxStatus]
 +	xor b
++	xor c
 +	cpl
 +	ret
 +.sync1
@@ -334,9 +513,16 @@ index 0000000..7da79c9
 +	ld a, COOP_SYNC2
 +	ret
 +.status
-+; Snapshot both values, so that the check byte matches what was sent.
++; Snapshot everything, so that the check byte matches what was sent.
 +	ld a, [wCoopMyFlags]
 +	ld [wCoopTxFlags], a
++	ld a, [wCoopPartnerPicks]
++	and COOP_PICK_ID
++	swap a
++	ld b, a
++	ld a, [wCoopMyPicks]
++	or b
++	ld [wCoopTxPicks], a
 +	ld a, [wCoopActive]
 +	or COOP_VERSION
 +	ld [wCoopTxStatus], a
@@ -344,8 +530,34 @@ index 0000000..7da79c9
 +.flags
 +	ld a, [wCoopTxFlags]
 +	ret
++.picks
++	ld a, [wCoopTxPicks]
++	ret
+diff --git a/engine/menus/main_menu.asm b/engine/menus/main_menu.asm
+index 102fafc..574e4d0 100644
+--- a/engine/menus/main_menu.asm
++++ b/engine/menus/main_menu.asm
+@@ -111,16 +111,9 @@ MainMenu:
+ 	ld [wPlayerDirection], a
+ 	ld c, 10
+ 	call DelayFrames
+-	ld a, [wNumHoFTeams]
+-	and a
+-	jp z, SpecialEnterMap
+-	ld a, [wCurMap]
+-	cp HALL_OF_FAME
+-	jp nz, SpecialEnterMap
+-	xor a
+-	ld [wDestinationMap], a
++; co-op prototype: always continue in the lobby, wherever the game was saved
+ 	ld hl, wStatusFlags6
+-	set BIT_FLY_OR_DUNGEON_WARP, [hl]
++	res BIT_ESCAPE_WARP, [hl]
+ 	call PrepareForSpecialWarp
+ 	jp SpecialEnterMap
+ 
 diff --git a/engine/movie/oak_speech/oak_speech.asm b/engine/movie/oak_speech/oak_speech.asm
-index a5f13de..d7859f3 100644
+index a5f13de..cdea390 100644
 --- a/engine/movie/oak_speech/oak_speech.asm
 +++ b/engine/movie/oak_speech/oak_speech.asm
 @@ -63,7 +63,7 @@ OakSpeech:
@@ -353,11 +565,27 @@ index a5f13de..d7859f3 100644
  	ld a, [wStatusFlags6]
  	bit BIT_DEBUG_MODE, a
 -	jp nz, .skipSpeech
-+	jp .skipSpeech ; co-op prototype: always skip the introduction
++	jr .nameSelection ; co-op prototype: skip straight to choosing a name
  	ld de, ProfOakPic
  	lb bc, BANK(ProfOakPic), $00
  	call IntroDisplayPicCenteredOrUpperRight
-@@ -106,12 +106,6 @@ OakSpeech:
+@@ -83,6 +83,7 @@ OakSpeech:
+ 	call PrintText
+ 	call GBFadeOutToWhite
+ 	call ClearScreen
++.nameSelection
+ 	ld de, RedPicFront
+ 	lb bc, BANK(RedPicFront), $00
+ 	call IntroDisplayPicCenteredOrUpperRight
+@@ -90,6 +91,7 @@ OakSpeech:
+ 	ld hl, IntroducePlayerText
+ 	call PrintText
+ 	call ChoosePlayerName
++	jr .skipSpeech ; co-op prototype: there is no rival to name
+ 	call GBFadeOutToWhite
+ 	call ClearScreen
+ 	ld de, Rival1Pic
+@@ -106,12 +108,6 @@ OakSpeech:
  	lb bc, BANK(RedPicFront), $00
  	call IntroDisplayPicCenteredOrUpperRight
  	call GBFadeInFromWhite
@@ -371,17 +599,20 @@ index a5f13de..d7859f3 100644
  	push af
  	ld a, SFX_SHRINK
 diff --git a/engine/overworld/special_warps.asm b/engine/overworld/special_warps.asm
-index b20d490..e35feaf 100644
+index b20d490..6d7d08d 100644
 --- a/engine/overworld/special_warps.asm
 +++ b/engine/overworld/special_warps.asm
-@@ -48,12 +48,18 @@ LoadSpecialWarpData:
+@@ -48,12 +48,21 @@ LoadSpecialWarpData:
  	ld hl, ColosseumFriendWarp
  	jr .copyWarpData
  .notColosseum
-+; co-op prototype: new games and blackouts both lead to the arena
++; co-op prototype: blackouts lead to the gym's entrance, everything else to the lobby
 +	ld hl, wStatusFlags6
++	bit BIT_ESCAPE_WARP, [hl]
 +	res BIT_ESCAPE_WARP, [hl]
-+	jr .newGameWarp
++	jr z, .newGameWarp
++	ld hl, CoopGymWarp
++	jr .copyWarpData
 +.unusedWarps
  	ld a, [wStatusFlags6]
  	bit BIT_DEBUG_MODE, a
@@ -521,17 +752,65 @@ index 951afdc..f0dc773 100644
 +SECTION "Coop Link", ROMX
 +
 +INCLUDE "engine/coop/coop_link.asm"
-diff --git a/maps/RedsHouse2F.blk b/maps/RedsHouse2F.blk
-index dd9d1ea4b5b7504a66c13d5b534e710aafdd6cf3..dbe2bca5d37f21d07ff55108a5ca78d822327237 100644
+diff --git a/maps.asm b/maps.asm
+index fb003f2..2c2841c 100644
+--- a/maps.asm
++++ b/maps.asm
+@@ -415,11 +415,6 @@ SECTION "Maps 8", ROMX
+ 
+ INCLUDE "scripts/Route7.asm"
+ 
+-INCLUDE "data/maps/headers/RedsHouse1F.asm"
+-INCLUDE "scripts/RedsHouse1F.asm"
+-INCLUDE "data/maps/objects/RedsHouse1F.asm"
+-RedsHouse1F_Blocks: INCBIN "maps/RedsHouse1F.blk"
+-
+ INCLUDE "data/maps/headers/CeladonMart3F.asm"
+ INCLUDE "scripts/CeladonMart3F.asm"
+ INCLUDE "data/maps/objects/CeladonMart3F.asm"
+@@ -830,6 +825,11 @@ VermilionMart_Blocks: INCBIN "maps/VermilionMart.blk"
+ CopycatsHouse2F_Blocks:
+ RedsHouse2F_Blocks: INCBIN "maps/RedsHouse2F.blk"
+ 
++INCLUDE "data/maps/headers/RedsHouse1F.asm"
++INCLUDE "scripts/RedsHouse1F.asm"
++INCLUDE "data/maps/objects/RedsHouse1F.asm"
++RedsHouse1F_Blocks: INCBIN "maps/RedsHouse1F.blk"
++
+ Museum1F_Blocks: INCBIN "maps/Museum1F.blk"
+ 
+ Museum2F_Blocks: INCBIN "maps/Museum2F.blk"
+diff --git a/maps/PalletTown.blk b/maps/PalletTown.blk
+index 64e5b9cc77c08df3423306a5d4f6480e09327536..b51e58ac133eeb7377cc5ddf144c8496825cc49d 100644
+GIT binary patch
+literal 90
+zcmd<*hXY1NE-o%cMn-;q#u6X}B!DbNMhi=b7$b*`EtCbMAgmIgLLdgI1L_1KxMBSK
+E00l<|0{{R3
+
+literal 90
+zcmWIY4+`?<4hRYg@ME;FWCUSfKMosPMiBP(V}t@At2~U6hnEi|R#L(!V8sBHEe|U<
+X^!4MCl`||U;WG3M;7UzN1Oa~l<~k9m
+
+diff --git a/maps/RedsHouse1F.blk b/maps/RedsHouse1F.blk
+index 1b7d4f0711e443bb42c1a3f0e4f8e91caebbdcf2..dbe2bca5d37f21d07ff55108a5ca78d822327237 100644
 GIT binary patch
 literal 50
 bcmdN<RaMi`VP$32(b8rGA~-<f!o^tuYQ6&`
 
 literal 16
+UcmZSKWM$_E0Y)Z%er|q#00m9}uK)l5
+
+diff --git a/maps/RedsHouse2F.blk b/maps/RedsHouse2F.blk
+index dd9d1ea4b5b7504a66c13d5b534e710aafdd6cf3..80d0bfd502983df0eae639465731c69254b181e2 100644
+GIT binary patch
+literal 35
+WcmdN<RaMhrg##^ZRv>}{Fc$zXO9G1k
+
+literal 16
 UcmWd-WaZ!o0bYK79)5ly00%e#;Q#;t
 
 diff --git a/ram/wram.asm b/ram/wram.asm
-index 2d3a350..e9a407e 100644
+index 2d3a350..ee4e794 100644
 --- a/ram/wram.asm
 +++ b/ram/wram.asm
 @@ -2126,7 +2126,10 @@ wCompletedInGameTradeFlags:: dw
@@ -546,7 +825,7 @@ index 2d3a350..e9a407e 100644
  
  wCardKeyDoorY:: db
  wCardKeyDoorX:: db
-@@ -2248,6 +2251,26 @@ wBoxMonNicksEnd::
+@@ -2248,6 +2251,35 @@ wBoxMonNicksEnd::
  wBoxDataEnd::
  
  
@@ -561,104 +840,289 @@ index 2d3a350..e9a407e 100644
 +wCoopRxIndex::     db
 +wCoopTxFlags::     db
 +wCoopTxStatus::    db
++wCoopTxPicks::     db
 +wCoopRxStatus::    db
 +wCoopRxFlags::     db
++wCoopRxPicks::     db
++wCoopLastRxStatus:: db
 +wCoopLastRxFlags:: db
++wCoopLastRxPicks:: db
 +wCoopPartnerLive:: db ; partner's flags, as last accepted from the link
++wCoopPartnerPicks:: db ; partner's picks byte, as last accepted from the link
++wCoopPartnerActive:: db ; nonzero = the partner is in the game, not at the title screen
++wCoopMyPicks::     db ; our claimed starter; the echo bits are added when sending
 +wCoopMyFlags::     db ; our flags, sent to the partner
 +wCoopActive::      db ; 1 once we are in the game, so our flags are meaningful
-+wCoopDoorsShown::  db ; partner flags that the current map's doors reflect
++wCoopDoorsShown::  db ; which of the current map's doors are open
++wCoopLobbyOpen::   db ; the lobby door stays open once it has opened, until power off
++wCoopChoice::      db ; starter being chosen
 +
 +
  SECTION "Stack", WRAM0
  
  ; the stack grows downward
-diff --git a/scripts/RedsHouse2F.asm b/scripts/RedsHouse2F.asm
-index 9b2575b..57e2df6 100644
---- a/scripts/RedsHouse2F.asm
-+++ b/scripts/RedsHouse2F.asm
-@@ -1,27 +1,199 @@
-+; Co-op arena. It replaces Red's bedroom, so that a new game starts here.
-+; Each door opens when the *partner* beats the matching trainer in their game.
+diff --git a/scripts/PalletTown.asm b/scripts/PalletTown.asm
+index b2845fe..67b96d8 100644
+--- a/scripts/PalletTown.asm
++++ b/scripts/PalletTown.asm
+@@ -1,216 +1,15 @@
+-PalletTown_Script:
+-	CheckEvent EVENT_GOT_POKEBALLS_FROM_OAK
+-	jr z, .next
+-	SetEvent EVENT_PALLET_AFTER_GETTING_POKEBALLS
+-.next
+-	call EnableAutoTextBoxDrawing
+-	ld hl, PalletTown_ScriptPointers
+-	ld a, [wPalletTownCurScript]
+-	jp CallFunctionInTable
+-
+-PalletTown_ScriptPointers:
+-	def_script_pointers
+-	dw_const PalletTownDefaultScript,              SCRIPT_PALLETTOWN_DEFAULT
+-	dw_const PalletTownOakHeyWaitScript,           SCRIPT_PALLETTOWN_OAK_HEY_WAIT
+-	dw_const PalletTownOakWalksToPlayerScript,     SCRIPT_PALLETTOWN_OAK_WALKS_TO_PLAYER
+-	dw_const PalletTownOakNotSafeComeWithMeScript, SCRIPT_PALLETTOWN_OAK_NOT_SAFE_COME_WITH_ME
+-	dw_const PalletTownPlayerFollowsOakScript,     SCRIPT_PALLETTOWN_PLAYER_FOLLOWS_OAK
+-	dw_const PalletTownDaisyScript,                SCRIPT_PALLETTOWN_DAISY
+-	dw_const PalletTownNoopScript,                 SCRIPT_PALLETTOWN_NOOP
+-
+-PalletTownDefaultScript:
+-	CheckEvent EVENT_FOLLOWED_OAK_INTO_LAB
+-	ret nz
+-	ld a, [wYCoord]
+-	cp 1 ; is player near north exit?
+-	ret nz
+-	xor a
+-	ldh [hJoyHeld], a
+-	ld a, PLAYER_DIR_DOWN
+-	ld [wPlayerMovingDirection], a
+-	ld a, SFX_STOP_ALL_MUSIC
+-	call PlaySound
+-	ld a, BANK(Music_MeetProfOak)
+-	ld c, a
+-	ld a, MUSIC_MEET_PROF_OAK ; "oak appears" music
+-	call PlayMusic
+-	ld a, PAD_SELECT | PAD_START | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	SetEvent EVENT_OAK_APPEARED_IN_PALLET
+-
+-	; trigger the next script
+-	ld a, SCRIPT_PALLETTOWN_OAK_HEY_WAIT
+-	ld [wPalletTownCurScript], a
+-	ret
+-
+-PalletTownOakHeyWaitScript:
+-	xor a
+-	ld [wOakWalkedToPlayer], a
+-	ld a, TEXT_PALLETTOWN_OAK
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	ld a, PAD_BUTTONS | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	ld a, TOGGLE_PALLET_TOWN_OAK
+-	ld [wToggleableObjectIndex], a
+-	predef ShowObject
+-
+-	; trigger the next script
+-	ld a, SCRIPT_PALLETTOWN_OAK_WALKS_TO_PLAYER
+-	ld [wPalletTownCurScript], a
+-	ret
+-
+-PalletTownOakWalksToPlayerScript:
+-	ld a, PALLETTOWN_OAK
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITE_FACING_UP
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	call Delay3
+-	ld a, 1
+-	ld [wYCoord], a
+-	ld a, 1
+-	ldh [hNPCPlayerRelativePosPerspective], a
+-	ld a, 1
+-	swap a
+-	ldh [hNPCSpriteOffset], a
+-	predef CalcPositionOfPlayerRelativeToNPC
+-	ld hl, hNPCPlayerYDistance
+-	dec [hl]
+-	predef FindPathToPlayer ; load Oak's movement into wNPCMovementDirections2
+-	ld de, wNPCMovementDirections2
+-	ld a, PALLETTOWN_OAK
+-	ldh [hSpriteIndex], a
+-	call MoveSprite
+-	ld a, PAD_BUTTONS | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-
+-	; trigger the next script
+-	ld a, SCRIPT_PALLETTOWN_OAK_NOT_SAFE_COME_WITH_ME
+-	ld [wPalletTownCurScript], a
+-	ret
+-
+-PalletTownOakNotSafeComeWithMeScript:
+-	ld a, [wStatusFlags5]
+-	bit BIT_SCRIPTED_NPC_MOVEMENT, a
+-	ret nz
+-	xor a ; SPRITE_FACING_DOWN
+-	ld [wSpritePlayerStateData1FacingDirection], a
+-	ld a, TRUE
+-	ld [wOakWalkedToPlayer], a
+-	ld a, PAD_SELECT | PAD_START | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	ld a, TEXT_PALLETTOWN_OAK
+-	ldh [hTextID], a
+-	call DisplayTextID
+-; set up movement script that causes the player to follow Oak to his lab
+-	ld a, PAD_BUTTONS | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	ld a, PALLETTOWN_OAK
+-	ld [wSpriteIndex], a
+-	xor a
+-	ld [wNPCMovementScriptFunctionNum], a
+-	ld a, 1
+-	ld [wNPCMovementScriptPointerTableNum], a
+-	ldh a, [hLoadedROMBank]
+-	ld [wNPCMovementScriptBank], a
+-
+-	; trigger the next script
+-	ld a, SCRIPT_PALLETTOWN_PLAYER_FOLLOWS_OAK
+-	ld [wPalletTownCurScript], a
+-	ret
++; The field outside the starter building.
+ 
+-PalletTownPlayerFollowsOakScript:
+-	ld a, [wNPCMovementScriptPointerTableNum]
+-	and a ; is the movement script over?
+-	ret nz
++DEF SCRIPT_PALLETTOWN_DAISY EQU 0 ; unused, but Oak's Lab refers to it
+ 
+-	; trigger the next script
+-	ld a, SCRIPT_PALLETTOWN_DAISY
+-	ld [wPalletTownCurScript], a
+-	ret
+-
+-PalletTownDaisyScript:
+-	CheckEvent EVENT_DAISY_WALKING
+-	jr nz, .next
+-	CheckBothEventsSet EVENT_GOT_TOWN_MAP, EVENT_ENTERED_BLUES_HOUSE, 1
+-	jr nz, .next
+-	SetEvent EVENT_DAISY_WALKING
+-	ld a, TOGGLE_DAISY_SITTING
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	ld a, TOGGLE_DAISY_WALKING
+-	ld [wToggleableObjectIndex], a
+-	predef_jump ShowObject
+-.next
+-	CheckEvent EVENT_GOT_POKEBALLS_FROM_OAK
+-	ret z
+-	SetEvent EVENT_PALLET_AFTER_GETTING_POKEBALLS_2
+-PalletTownNoopScript:
+-	ret
++PalletTown_Script:
++	jp EnableAutoTextBoxDrawing
+ 
+ PalletTown_TextPointers:
+ 	def_text_pointers
+-	dw_const PalletTownOakText,              TEXT_PALLETTOWN_OAK
+-	dw_const PalletTownGirlText,             TEXT_PALLETTOWN_GIRL
+-	dw_const PalletTownFisherText,           TEXT_PALLETTOWN_FISHER
+-	dw_const PalletTownOaksLabSignText,      TEXT_PALLETTOWN_OAKSLAB_SIGN
+-	dw_const PalletTownSignText,             TEXT_PALLETTOWN_SIGN
+-	dw_const PalletTownPlayersHouseSignText, TEXT_PALLETTOWN_PLAYERSHOUSE_SIGN
+-	dw_const PalletTownRivalsHouseSignText,  TEXT_PALLETTOWN_RIVALSHOUSE_SIGN
+-
+-PalletTownOakText:
+-	text_asm
+-	ld a, [wOakWalkedToPlayer]
+-	and a
+-	jr nz, .next
+-	ld a, 1
+-	ld [wDoNotWaitForButtonPressAfterDisplayingText], a
+-	ld hl, .HeyWaitDontGoOutText
+-	jr .done
+-.next
+-	ld hl, .ItsUnsafeText
+-.done
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.HeyWaitDontGoOutText:
+-	text_far _PalletTownOakHeyWaitDontGoOutText
+-	text_asm
+-	ld c, 10
+-	call DelayFrames
+-	xor a
+-	ld [wEmotionBubbleSpriteIndex], a ; player's sprite
+-	ld [wWhichEmotionBubble], a ; EXCLAMATION_BUBBLE
+-	predef EmotionBubble
+-	ld a, PLAYER_DIR_DOWN
+-	ld [wPlayerMovingDirection], a
+-	jp TextScriptEnd
+-
+-.ItsUnsafeText:
+-	text_far _PalletTownOakItsUnsafeText
+-	text_end
+-
+-PalletTownGirlText:
+-	text_far _PalletTownGirlText
+-	text_end
+-
+-PalletTownFisherText:
+-	text_far _PalletTownFisherText
+-	text_end
+-
+-PalletTownOaksLabSignText:
+-	text_far _PalletTownOaksLabSignText
+-	text_end
+-
+-PalletTownSignText:
+-	text_far _PalletTownSignText
+-	text_end
+-
+-PalletTownPlayersHouseSignText:
+-	text_far _PalletTownPlayersHouseSignText
+-	text_end
++	dw_const CoopFieldSignText, TEXT_COOPFIELD_SIGN
+ 
+-PalletTownRivalsHouseSignText:
+-	text_far _PalletTownRivalsHouseSignText
+-	text_end
++CoopFieldSignText:
++	text "Choose your first"
++	line "#MON inside!"
++	done
+diff --git a/scripts/RedsHouse1F.asm b/scripts/RedsHouse1F.asm
+index a91ede8..7d63fea 100644
+--- a/scripts/RedsHouse1F.asm
++++ b/scripts/RedsHouse1F.asm
+@@ -1,70 +1,133 @@
++; The co-op gym: each door opens when the *partner* beats the matching trainer.
++; Nothing leads here yet. See scripts/RedsHouse2F.asm for the routines that both maps share.
 +
-+DEF COOP_DOOR_CLOSED_BLOCK EQU $24
-+DEF COOP_DOOR_OPEN_BLOCK   EQU $05
-+
- RedsHouse2F_Script:
- 	call EnableAutoTextBoxDrawing
--	ld hl, RedsHouse2F_ScriptPointers
-+	ld a, [wPartyCount]
-+	and a
-+	call z, CoopArenaGiveStarter
-+	call CoopArenaUpdateFlags
+ RedsHouse1F_Script:
+-	jp EnableAutoTextBoxDrawing
++	call EnableAutoTextBoxDrawing
++	call CoopPublishPick
++	call CoopPublishFlags
++	call CoopArenaSetTrainerTeam
 +	call CoopArenaUpdateDoors
 +	ld hl, CoopArenaTrainerHeaders
-+	ld de, RedsHouse2F_ScriptPointers
- 	ld a, [wRedsHouse2FCurScript]
--	jp CallFunctionInTable
++	ld de, RedsHouse1F_ScriptPointers
++	ld a, [wRedsHouse2FCurScript] ; the ground floor has no such variable
 +	call ExecuteCurMapScriptInTable
 +	ld [wRedsHouse2FCurScript], a
 +	ret
- 
- RedsHouse2F_ScriptPointers:
- 	def_script_pointers
--	dw_const RedsHouse2FDefaultScript, SCRIPT_REDSHOUSE2F_DEFAULT
--	dw_const RedsHouse2FNoopScript,    SCRIPT_REDSHOUSE2F_NOOP
++
++RedsHouse1F_ScriptPointers:
++	def_script_pointers
 +	dw_const CheckFightingMapTrainers,              SCRIPT_COOPARENA_DEFAULT
 +	dw_const DisplayEnemyTrainerTextAndStartBattle, SCRIPT_COOPARENA_START_BATTLE
 +	dw_const EndTrainerBattle,                      SCRIPT_COOPARENA_END_BATTLE
- 
--RedsHouse2FDefaultScript:
-+CoopArenaGiveStarter:
-+	ld a, CHARMANDER
-+	ld [wCurPartySpecies], a
-+	ld [wNamedObjectIndex], a
-+	ld a, 15
-+	ld [wCurEnemyLevel], a
-+	ld a, $10 ; player's party, without asking for a nickname
-+	ld [wMonDataLocation], a
-+	call AddPartyMon
- 	xor a
--	ldh [hJoyHeld], a
--	ld a, PLAYER_DIR_UP
--	ld [wPlayerMovingDirection], a
--	ld a, SCRIPT_REDSHOUSE2F_NOOP
--	ld [wRedsHouse2FCurScript], a
--	ret
-+	ld [wMonDataLocation], a
-+	call GetMonName
-+	ld hl, wNameBuffer
-+	ld de, wPartyMon1Nick
-+	ld bc, NAME_LENGTH
-+	jp CopyData
- 
--RedsHouse2FNoopScript:
-+; Publish our progress, and remember the partner's.
-+CoopArenaUpdateFlags:
-+	ld b, 0
-+	CheckEvent EVENT_BEAT_COOP_TRAINER_1
-+	jr z, .notTrainer1
-+	set BIT_COOP_BEAT_TRAINER_1, b
-+.notTrainer1
-+	CheckEvent EVENT_BEAT_COOP_TRAINER_2
-+	jr z, .notTrainer2
-+	set BIT_COOP_BEAT_TRAINER_2, b
-+.notTrainer2
-+	ld a, b
-+	ld [wCoopMyFlags], a
-+	ld a, 1
-+	ld [wCoopActive], a
-+	ld hl, wCoopPartnerFlags
-+	ld a, [wCoopPartnerLive]
-+	or [hl]
-+	ld [hl], a
- 	ret
- 
++
 +CoopArenaUpdateDoors:
 +	ld hl, wCurrentMapScriptFlags
 +	bit BIT_CUR_MAP_LOADED_1, [hl]
-+	res BIT_CUR_MAP_LOADED_1, [hl]
-+	jr nz, CoopArenaSetDoors
++	jr nz, .update
 +; Only announce a door while nothing else is going on.
 +	ld a, [wIsInBattle]
 +	and a
@@ -666,43 +1130,47 @@ index 9b2575b..57e2df6 100644
 +	ld a, [wRedsHouse2FCurScript]
 +	and a ; SCRIPT_COOPARENA_DEFAULT?
 +	ret nz
++.update
 +	ld a, [wCoopPartnerFlags]
 +	ld b, a
-+	ld a, [wCoopDoorsShown]
-+	cp b
++	ld hl, .Doors
++	call CoopUpdateDoors
++	and a
 +	ret z
-+	call CoopArenaSetDoors
-+	ld a, SFX_GO_INSIDE
-+	call PlaySound
 +	ld a, TEXT_COOPARENA_DOOR_OPENED
 +	ldh [hTextID], a
 +	jp DisplayTextID
 +
-+CoopArenaSetDoors:
-+	ld a, [wCoopPartnerFlags]
-+	ld [wCoopDoorsShown], a
-+	bit BIT_COOP_BEAT_TRAINER_1, a
-+	lb bc, 5, 2
-+	call CoopArenaSetDoor
-+	ld a, [wCoopDoorsShown]
-+	bit BIT_COOP_BEAT_TRAINER_2, a
-+	lb bc, 2, 2
-+	; fallthrough
++.Doors:
++	; bit, block row, open block
++	db 1 << BIT_COOP_BEAT_TRAINER_1, 5, COOP_DOOR_OPEN_BLOCK
++	db 1 << BIT_COOP_BEAT_TRAINER_2, 2, COOP_DOOR_OPEN_BLOCK
++	db 0 ; end
 +
-+; bc = block Y, X; nz = open
-+CoopArenaSetDoor:
-+	ld a, COOP_DOOR_CLOSED_BLOCK
-+	jr z, .gotBlock
-+	ld a, COOP_DOOR_OPEN_BLOCK
-+.gotBlock
-+	ld [wNewTileBlockID], a
-+	predef_jump ReplaceTileBlock
++; Trainer 2 uses a type that our starter is strong against.
++CoopArenaSetTrainerTeam:
++	ld a, [wCoopMyPicks]
++	and COOP_PICK_STARTER
++	ld hl, .TrainerTeams
++	ld b, 0
++	ld c, a
++	add hl, bc
++	ld a, [hl]
++	ld [wMapSpriteExtraData + (COOPARENA_TRAINER_2 - 1) * 2 + 1], a
++	ret
 +
- RedsHouse2F_TextPointers:
++.TrainerTeams: ; parties of OPP_LASS
++	db 5 ; no starter yet
++	db 5 ; Charmander: Oddish and Bellsprout
++	db 19 ; Squirtle: Growlithe and Vulpix
++	db 20 ; Bulbasaur: Poliwag and Goldeen
+ 
+ RedsHouse1F_TextPointers:
  	def_text_pointers
+-	dw_const RedsHouse1FMomText, TEXT_REDSHOUSE1F_MOM
+-	dw_const RedsHouse1FTVText,  TEXT_REDSHOUSE1F_TV
 +	dw_const CoopArenaTrainer1Text,   TEXT_COOPARENA_TRAINER_1
 +	dw_const CoopArenaTrainer2Text,   TEXT_COOPARENA_TRAINER_2
-+	dw_const CoopArenaLinkGuideText,  TEXT_COOPARENA_LINK_GUIDE
 +	dw_const CoopArenaGoalText,       TEXT_COOPARENA_GOAL
 +	dw_const CoopArenaDoorOpenedText, TEXT_COOPARENA_DOOR_OPENED
 +
@@ -713,19 +1181,71 @@ index 9b2575b..57e2df6 100644
 +CoopArenaTrainerHeader2:
 +	trainer EVENT_BEAT_COOP_TRAINER_2, 2, CoopArenaTrainer2BattleText, CoopArenaTrainer2EndBattleText, CoopArenaTrainerAfterBattleText
 +	db -1 ; end
-+
+ 
+-RedsHouse1FMomText:
 +CoopArenaTrainer1Text:
-+	text_asm
+ 	text_asm
+-	ld a, [wStatusFlags4]
+-	bit BIT_GOT_STARTER, a
+-	jr nz, .heal
+-	ld hl, .WakeUpText
+-	call PrintText
+-	jr .done
+-.heal
+-	call RedsHouse1FMomHealScript
+-.done
 +	ld hl, CoopArenaTrainerHeader1
 +	call TalkToTrainer
-+	jp TextScriptEnd
-+
+ 	jp TextScriptEnd
+ 
+-.WakeUpText:
+-	text_far _RedsHouse1FMomWakeUpText
+-	text_end
+-
+-RedsHouse1FMomHealScript:
+-	ld hl, RedsHouse1FMomYouShouldRestText
+-	call PrintText
+-	call GBFadeOutToWhite
+-	call ReloadMapData
+-	predef HealParty
+-	ld a, MUSIC_PKMN_HEALED
+-	ld [wNewSoundID], a
+-	call PlaySound
+-.next
+-	ld a, [wChannelSoundIDs]
+-	cp MUSIC_PKMN_HEALED
+-	jr z, .next
+-	ld a, [wMapMusicSoundID]
+-	ld [wNewSoundID], a
+-	call PlaySound
+-	call GBFadeInFromWhite
+-	ld hl, RedsHouse1FMomLookingGreatText
+-	jp PrintText
+-
+-RedsHouse1FMomYouShouldRestText:
+-	text_far _RedsHouse1FMomYouShouldRestText
+-	text_end
+-RedsHouse1FMomLookingGreatText:
+-	text_far _RedsHouse1FMomLookingGreatText
+-	text_end
+-
+-RedsHouse1FTVText:
 +CoopArenaTrainer2Text:
-+	text_asm
+ 	text_asm
+-	ld a, [wSpritePlayerStateData1FacingDirection]
+-	cp SPRITE_FACING_UP
+-	ld hl, .WrongSideText
+-	jr nz, .got_text
+-	ld hl, .StandByMeMovieText
+-.got_text
+-	call PrintText
 +	ld hl, CoopArenaTrainerHeader2
 +	call TalkToTrainer
-+	jp TextScriptEnd
-+
+ 	jp TextScriptEnd
+ 
+-.StandByMeMovieText:
+-	text_far _RedsHouse1FTVStandByMeMovieText
+-	text_end
 +CoopArenaTrainer1BattleText:
 +	text "Beat me to open"
 +	line "your partner's"
@@ -744,8 +1264,8 @@ index 9b2575b..57e2df6 100644
 +	done
 +
 +CoopArenaTrainer2EndBattleText:
-+	text "My plants"
-+	line "burned up!"
++	text "My team was the"
++	line "wrong type!"
 +	prompt
 +
 +CoopArenaTrainerAfterBattleText:
@@ -763,30 +1283,480 @@ index 9b2575b..57e2df6 100644
 +	text "You made it!"
 +	line "Teamwork wins!"
 +	done
+ 
+-.WrongSideText:
+-	text_far _RedsHouse1FTVWrongSideText
+-	text_end
+diff --git a/scripts/RedsHouse2F.asm b/scripts/RedsHouse2F.asm
+index 9b2575b..393a45a 100644
+--- a/scripts/RedsHouse2F.asm
++++ b/scripts/RedsHouse2F.asm
+@@ -1,27 +1,451 @@
++; The starter building. It replaces Red's bedroom, so that a new game starts here.
++;
++; Lobby:        the door opens once the partner is connected and in the game.
++; Starter room: the two players must choose different Pokémon. The exit to the
++;               field opens for a player who has one.
 +
-+CoopArenaLinkGuideText:
-+	text_asm
-+	ld hl, .LinkedText
++DEF COOP_DOOR_CLOSED_BLOCK EQU $24
++DEF COOP_DOOR_OPEN_BLOCK   EQU $05
++DEF COOP_DOOR_EXIT_BLOCK   EQU $04 ; open, with a mat
++
+ RedsHouse2F_Script:
+ 	call EnableAutoTextBoxDrawing
+-	ld hl, RedsHouse2F_ScriptPointers
+-	ld a, [wRedsHouse2FCurScript]
+-	jp CallFunctionInTable
++	call CoopPublishPick
++	call CoopPublishFlags
++	call CoopStartUpdateBalls
++	call .getOpenDoors
++	ld hl, .Doors
++	call CoopUpdateDoors
++	bit BIT_COOP_LOBBY_DOOR, a
++	ret z ; the exit needs no explanation
++	ld a, TEXT_COOPSTART_PARTNER_ARRIVED
++	ldh [hTextID], a
++	jp DisplayTextID
+ 
+-RedsHouse2F_ScriptPointers:
+-	def_script_pointers
+-	dw_const RedsHouse2FDefaultScript, SCRIPT_REDSHOUSE2F_DEFAULT
+-	dw_const RedsHouse2FNoopScript,    SCRIPT_REDSHOUSE2F_NOOP
++.Doors:
++	; bit, block row, open block
++	db 1 << BIT_COOP_LOBBY_DOOR,   3, COOP_DOOR_OPEN_BLOCK
++	db 1 << BIT_COOP_STARTER_DOOR, 6, COOP_DOOR_EXIT_BLOCK
++	db 0 ; end
+ 
+-RedsHouse2FDefaultScript:
+-	xor a
+-	ldh [hJoyHeld], a
+-	ld a, PLAYER_DIR_UP
+-	ld [wPlayerMovingDirection], a
+-	ld a, SCRIPT_REDSHOUSE2F_NOOP
+-	ld [wRedsHouse2FCurScript], a
++; Return the doors that should be open in b.
++.getOpenDoors
++	ld b, 0
++	ld a, [wPlayerStarter]
++	and a
++	jr z, .noStarter
++	set BIT_COOP_STARTER_DOOR, b
++.noStarter
++	ld a, [wCoopLobbyOpen]
++	and a
++	jr nz, .lobbyOpen
++	push bc
++	call CoopPartnerReady
++	jr z, .lobbyClosed
++	call CoopSameStarter
++	jr z, .lobbyClosed
++	pop bc
++	ld a, 1
++	ld [wCoopLobbyOpen], a
++.lobbyOpen
++	set BIT_COOP_LOBBY_DOOR, b
+ 	ret
+-
+-RedsHouse2FNoopScript:
++.lobbyClosed
++	pop bc
+ 	ret
+ 
+ RedsHouse2F_TextPointers:
+ 	def_text_pointers
++	dw_const CoopStartLinkGuideText,      TEXT_COOPSTART_LINK_GUIDE
++	dw_const CoopStartBall1Text,          TEXT_COOPSTART_BALL_1
++	dw_const CoopStartBall2Text,          TEXT_COOPSTART_BALL_2
++	dw_const CoopStartBall3Text,          TEXT_COOPSTART_BALL_3
++	dw_const CoopStartPartnerArrivedText, TEXT_COOPSTART_PARTNER_ARRIVED
++
++; Show the doors in b as open, and the others in table hl as closed. Returns the
++; doors that changed in a, or 0 if the map was only just loaded.
++CoopUpdateDoors:
++	push hl
++	ld hl, wCurrentMapScriptFlags
++	bit BIT_CUR_MAP_LOADED_1, [hl]
++	res BIT_CUR_MAP_LOADED_1, [hl]
++	pop hl
++	ld a, 0
++	jr nz, .show
++	ld a, [wCoopDoorsShown]
++	xor b
++	ret z
++	push af
++	push bc
++	ld a, SFX_GO_INSIDE
++	call PlaySound
++	pop bc
++	pop af
++.show
++	push af ; the doors that changed
++	ld a, b
++	ld [wCoopDoorsShown], a
++.loop
++	ld a, [hli]
++	and a
++	jr z, .done
++	ld d, a
++	ld a, [hli]
++	ld b, a
++	ld c, 2 ; every door is in the middle column
++	ld a, [wCoopDoorsShown]
++	and d
++	ld a, [hli]
++	jr nz, .gotBlock
++	ld a, COOP_DOOR_CLOSED_BLOCK
++.gotBlock
++	ld [wNewTileBlockID], a
++	push hl
++	predef ReplaceTileBlock
++	pop hl
++	jr .loop
++.done
++	pop af
++	ret
++
++; Publish the starter we own.
++CoopPublishPick:
++	ld a, [wPlayerStarter]
++	ld b, 0
++	and a
++	jr z, .gotPick
++	inc b
++	ASSERT COOP_STARTER_CHARMANDER == 1
++	cp CHARMANDER
++	jr z, .gotPick
++	inc b
++	ASSERT COOP_STARTER_SQUIRTLE == 2
++	cp SQUIRTLE
++	jr z, .gotPick
++	inc b
++	ASSERT COOP_STARTER_BULBASAUR == 3
++.gotPick
++	ld a, [wCoopMyPicks]
++	and COOP_PICK_SEQUENCE
++	or b
++	inc b
++	dec b
++	jr z, .notFinal
++	set BIT_COOP_PICK_FINAL, a
++.notFinal
++	ld [wCoopMyPicks], a
++	ret
++
++; Publish our progress, and remember the partner's.
++CoopPublishFlags:
++	ld b, 0
++	CheckEvent EVENT_BEAT_COOP_TRAINER_1
++	jr z, .notTrainer1
++	set BIT_COOP_BEAT_TRAINER_1, b
++.notTrainer1
++	CheckEvent EVENT_BEAT_COOP_TRAINER_2
++	jr z, .notTrainer2
++	set BIT_COOP_BEAT_TRAINER_2, b
++.notTrainer2
++	ld a, b
++	ld [wCoopMyFlags], a
++	ld a, 1
++	ld [wCoopActive], a
++	ld hl, wCoopPartnerFlags
++	ld a, [wCoopPartnerLive]
++	or [hl]
++	ld [hl], a
++	ret
++
++; Hide the Poké Balls that are gone.
++CoopStartUpdateBalls:
++; Show every ball first, in case the partner restarted and gave one back.
++	ld a, COOPSTART_BALL_Y + 4
++	ld [wSprite02StateData2MapY], a
++	ld [wSprite03StateData2MapY], a
++	ld [wSprite04StateData2MapY], a
++	ASSERT COOPSTART_BALL_1 == 2
++	ld a, [wCoopMyPicks]
++	call .hideBall
++	call CoopPartnerReady
++	ret z
++	ld a, [wCoopPartnerPicks]
++.hideBall
++; a = picks byte
++	bit BIT_COOP_PICK_FINAL, a
++	ret z
++	and COOP_PICK_STARTER
++	add COOPSTART_BALL_1 - 1
++	swap a
++	add LOW(wSpritePlayerStateData2MapY)
++	ld l, a
++	ld h, HIGH(wSpritePlayerStateData2MapY)
++	ld [hl], 0 ; always off screen
++	ret
++
++; Return nz if the partner is connected and in the game.
++CoopPartnerReady:
 +	ld a, [wCoopAlive]
 +	and a
-+	jr nz, .print
-+	ld hl, .NotLinkedText
++	ret z
++	ld a, [wCoopPartnerActive]
++	and a
++	ret
++
++; Return z if both players own the same starter. This takes two save files that
++; were not made together.
++CoopSameStarter:
++	ld a, [wCoopPartnerPicks]
++	and COOP_PICK_STARTER | (1 << BIT_COOP_PICK_FINAL)
++	ld b, a
++	ld a, [wCoopMyPicks]
++	and COOP_PICK_STARTER | (1 << BIT_COOP_PICK_FINAL)
++	bit BIT_COOP_PICK_FINAL, a
++	jr z, .different
++	cp b
++	ret
++.different
++	inc a ; nz
++	ret
++
++; Claim starter [wCoopChoice], such that both players can never get the same one.
++; Returns a = 0 if it is ours, 1 if the partner has it, 2 if the link was lost.
++;
++; We announce the claim and wait until the partner's packets echo it while
++; claiming something else. If both players got past that, each one's packet would
++; have to be sent before its own claim but after seeing the other's claim, which
++; is impossible. If both claims collide, the clock master wins.
++CoopClaimStarter:
++.waitForOldEcho ; the partner may not have noticed yet that a previous claim ended
++	call .checkPartner
++	ret nz
++	ld a, [wCoopPartnerPicks]
++	swap a
++	and COOP_PICK_STARTER
++	jr nz, .waitForOldEcho
++
++	ld a, [wCoopChoice]
++	ld b, a
++	ld a, [wCoopMyPicks]
++	and COOP_PICK_SEQUENCE
++	xor COOP_PICK_SEQUENCE
++	or b
++	ld [wCoopMyPicks], a
++.waitForEcho
++	call .checkPartner
++	jr nz, .withdraw
++	ld a, [wCoopPartnerPicks]
++	and COOP_PICK_STARTER
++	ld b, a
++	ld a, [wCoopChoice]
++	cp b
++	jr z, .waitForEcho ; a collision that we are winning
++	ld a, [wCoopMyPicks]
++	ld b, a
++	ld a, [wCoopPartnerPicks]
++	swap a
++	and COOP_PICK_ID
++	cp b
++	jr nz, .waitForEcho
++	xor a
++	ret
++.withdraw
++	ld b, a
++	ld a, [wCoopMyPicks]
++	and COOP_PICK_SEQUENCE
++	ld [wCoopMyPicks], a
++	ld a, b
++	ret
++
++; Wait a frame. Returns nz and the result in a if we have to give up.
++.checkPartner
++	call DelayFrame
++	call CoopPartnerReady
++	ld a, 2
++	jr z, .giveUp
++	ld a, [wCoopPartnerPicks]
++	ld b, a
++	and COOP_PICK_STARTER
++	ld c, a
++	ld a, [wCoopChoice]
++	cp c
++	jr nz, .fine
++	bit BIT_COOP_PICK_FINAL, b
++	jr nz, .taken
++	ld a, [wCoopRole]
++	and a
++	jr nz, .fine
++.taken
++	ld a, 1
++.giveUp
++	and a
++	ret
++.fine
++	xor a
++	ret
++
++CoopStartPartnerArrivedText:
++	text "Your partner is"
++	line "here! The door"
++	cont "opened."
++	done
++
++CoopStartLinkGuideText:
++	text_asm
++	ld hl, .WaitingText
++	call CoopPartnerReady
++	jr z, .print
++	ld hl, .SameStarterText
++	call CoopSameStarter
++	jr z, .print
++	ld hl, .ReadyText
 +.print
 +	call PrintText
 +	jp TextScriptEnd
 +
-+.LinkedText:
-+	text "The link is up!"
-+	line "Your partner is"
-+	cont "connected."
++.WaitingText:
++	text "This door opens"
++	line "when your partner"
++	cont "joins you."
++
++	para "Connect the cable"
++	line "and have them"
++	cont "start their game!"
 +	done
 +
-+.NotLinkedText:
-+	text "No link. Check"
-+	line "the cable."
++.ReadyText:
++	text "Your partner is"
++	line "connected. Good"
++	cont "luck, <PLAYER>!"
++	done
++
++.SameStarterText:
++	text "You two have the"
++	line "same first"
++	cont "#MON!"
++
++	para "One of you must"
++	line "start a NEW GAME."
++	done
++
++CoopStartBall1Text:
++	text_asm
++	ld a, COOP_STARTER_CHARMANDER
++	jr CoopStartChooseStarter
++
++CoopStartBall2Text:
++	text_asm
++	ld a, COOP_STARTER_SQUIRTLE
++	jr CoopStartChooseStarter
++
++CoopStartBall3Text:
++	text_asm
++	ld a, COOP_STARTER_BULBASAUR
++	; fallthrough
++
++CoopStartChooseStarter:
++	ld [wCoopChoice], a
++	ld hl, .AlreadyChoseText
++	ld a, [wPlayerStarter]
++	and a
++	jr nz, .print
++	call .getName
++	ld hl, .AskText
++	call PrintText
++	call YesNoChoice
++	ld a, [wCurrentMenuItem]
++	and a
++	jr nz, .done
++	ld hl, .CheckingText
++	call PrintText
++	call CoopClaimStarter
++	ld hl, .TakenText
++	dec a
++	jr z, .print
++	ld hl, .LinkLostText
++	dec a
++	jr z, .print
++
++	call .getSpecies
++	ld [wPlayerStarter], a
++	ld [wCurPartySpecies], a
++	ld a, 15
++	ld [wCurEnemyLevel], a
++	ld a, $10 ; player's party, without asking for a nickname
++	ld [wMonDataLocation], a
++	call AddPartyMon
++	xor a
++	ld [wMonDataLocation], a
++	call .getName
++	ld hl, wNameBuffer
++	ld de, wPartyMon1Nick
++	ld bc, NAME_LENGTH
++	call CopyData
++	call CoopPublishPick
++	call CoopStartUpdateBalls
++	call .getSpecies
++	call PlayCry
++	ld hl, .GotText
++.print
++	call PrintText
++.done
++	jp TextScriptEnd
++
++.getSpecies
++	ld a, [wCoopChoice]
++	ld hl, .Species - 1
++	ld b, 0
++	ld c, a
++	add hl, bc
++	ld a, [hl]
++	ret
++
++.getName
++	call .getSpecies
++	ld [wNamedObjectIndex], a
++	jp GetMonName
++
++.Species: ; in the order of the COOP_STARTER_* constants
++	db CHARMANDER, SQUIRTLE, BULBASAUR
++
++.AskText:
++	text "Do you want"
++	line "@"
++	text_ram wNameBuffer
++	text "?"
++	done
++
++.CheckingText:
++	text "Asking your"
++	line "partner..."
++	done
++
++.TakenText:
++	text "Your partner has"
++	line "@"
++	text_ram wNameBuffer
++	text "!"
++
++	para "Choose another"
++	line "one."
++	done
++
++.LinkLostText:
++	text "Your partner"
++	line "isn't connected!"
++
++	para "Check the cable"
++	line "and try again."
++	done
++
++.GotText:
++	text "<PLAYER> got"
++	line "@"
++	text_ram wNameBuffer
++	text "!"
++	done
  
 -	text_end ; unused
-+	para "You can keep"
-+	line "playing. It will"
-+	cont "catch up later."
++.AlreadyChoseText:
++	text "You already have"
++	line "your #MON."
 +	done

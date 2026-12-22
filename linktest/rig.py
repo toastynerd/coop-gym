@@ -54,7 +54,9 @@ class Rig:
             self.frames()
         self.shot("failure"); raise AssertionError(f"timed out waiting for: {what} (see build/linktest/failure.png)")
     def shot(self, name):
-        self.L.pair_render(self.p, 1); self.frames(2); self.L.pair_render(self.p, 0)
+        self.L.pair_render(self.p, 1) # run on for two frames, without the bots
+        for _ in range(2): self.L.pair_run(self.p, C.c_double(FRAME))
+        self.L.pair_render(self.p, 0)
         rows = []
         px = [self.L.unit_pixels(self.p, i) for i in (0, 1)]
         for y in range(144):
@@ -77,11 +79,23 @@ class Rig:
         self.key(i, k, 0)
         for _ in range(gap): yield
     def new_game(self, i):
-        """From power-on to standing in the arena."""
+        """From power-on to standing in the lobby. Moves down first, so NEW GAME is chosen even with a save."""
+        yield from self._enter(i, new=True)
+    def on_name_list(self, i): # "NEW NAME" at the top of a menu, as opposed to "NEW GAME"
+        return self.r(i, "wTileMap", 42) == 0x8D and self.r(i, "wTileMap", 46) == 0x8D
+    def continue_game(self, i):
+        yield from self._enter(i, new=False)
+    def _enter(self, i, new):
         n = 0
         for _ in range(400): yield # boot ROM; RAM is random until the game clears it
         while not (self.r(i, "wCoopActive") == 1 and self.r(i, "wCurMap") == 0x26):
-            yield from self.tap(i, "start" if n % 2 else "a", 4, 12); n += 1
+            on_menu = self.r(i, "wSaveFileStatus") == 2 and self.r(i, "wMaxMenuItem") == 2 and self.r(i, "wTileMap", 42) == 0x82
+            if new and on_menu and not self.r(i, "wCurrentMenuItem"): yield from self.tap(i, "down", 4, 12)
+            elif new and on_menu: yield from self.tap(i, "a", 4, 12)
+            elif self.on_name_list(i): # take the first preset name
+                yield from self.tap(i, "a" if self.r(i, "wCurrentMenuItem") else "down", 4, 12)
+            else: yield from self.tap(i, "start" if n % 2 else "a", 4, 12)
+            n += 1
         for _ in range(60): yield
     def mash(self, i, stop, k="a"):
         while not stop(): yield from self.tap(i, k, 3, 9)
