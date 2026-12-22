@@ -47,12 +47,15 @@ class Rig:
     def cable(self, on): self.L.pair_cable(self.p, int(on))
     def key(self, i, k, d): self.L.unit_key(self.p, i, KEYS[k], int(d))
     def r(self, i, name, off=0): return self.L.unit_read(self.p, i, (self.sym[name] if isinstance(name, str) else name) + off)
+    def snapshot(self, i, path): assert not self.L.unit_save_state(self.p, i, path.encode()), f"could not write {path}"
     def reset(self, i): self.L.unit_reset(self.p, i)
     def until(self, cond, limit, what):
         for _ in range(limit):
             if cond(): return
             self.frames()
-        self.shot("failure"); raise AssertionError(f"timed out waiting for: {what} (see build/linktest/failure.png)")
+        name = os.environ.get("RIG_TEST", ""); self.shot(f"failure-{name}")
+        state = [{k: hex(self.r(i, k)) for k in ("wCurMap", "wXCoord", "wYCoord", "wIsInBattle", "wJoyIgnore", "hWY", "wPartyCount")} for i in (0, 1)]
+        raise AssertionError(f"timed out waiting for: {what} (see build/linktest/failure-{name}.png) {state}")
     def shot(self, name):
         self.L.pair_render(self.p, 1) # run on for two frames, without the bots
         for _ in range(2): self.L.pair_run(self.p, C.c_double(FRAME))

@@ -83,3 +83,4 @@ void unit_write(pair_t *p, int i, int addr, int v)
 }
 uint32_t *unit_pixels(pair_t *p, int i) { return p->u[i].px; }
 int unit_load_battery(pair_t *p, int i, const char *path) { return GB_load_battery(p->u[i].gb, path); }
+int unit_save_state(pair_t *p, int i, const char *path) { return GB_save_state(p->u[i].gb, path); }

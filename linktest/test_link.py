@@ -1,11 +1,31 @@
 """Scenario tests for the co-op link. Usage: python3 test_link.py [name ...]"""
-import random, sys, time, traceback
+import os, random, re, sys, time, traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from rig import Rig, _build
+from rig import ROOT, Rig, _build
 
 CHARMANDER, SQUIRTLE, BULBASAUR = 1, 2, 3
 SPECIES = {CHARMANDER: 0xB0, SQUIRTLE: 0xB1, BULBASAUR: 0x99}
-FIELD, GYM, BUILDING = 0x00, 0x25, 0x26 # maps
+FIELD, AREA_2, BUILDING, CENTER = 0x00, 0x08, 0x26, 0x29 # maps
+GRASS, FIRE, WATER = 0, 1, 2 # gyms
+GYM_MAPS = {GRASS: 0x25, FIRE: 0x27, WATER: 0x28}
+TARGET = {CHARMANDER: GRASS, SQUIRTLE: FIRE, BULBASAUR: WATER} # the gym each starter is strong against
+OWN = {CHARMANDER: FIRE, SQUIRTLE: WATER, BULBASAUR: GRASS} # the gym of the same type
+REWARD = {GRASS: 0xBC, FIRE: 0x52, WATER: 0x47} # Bellsprout, Vulpix, Poliwag
+FIELD_DOORS = {BUILDING: (15, 21), 0x25: (8, 13), 0x27: (18, 13), 0x28: (28, 13), CENTER: (15, 5)}
+BLOCKSETS = {m: open(f"{ROOT}/vendor/pokered/gfx/blocksets/{n}.bst", "rb").read() for n, ms in
+             dict(overworld=(FIELD, AREA_2), gym=(0x25, 0x26, 0x27, 0x28), pokecenter=(CENTER,)).items() for m in ms}
+def _battle_data():
+    """Moves as (power, type, accuracy), and how well each type does against others, from the game's source."""
+    src = lambda f: re.sub(r";.*", "", open(f"{ROOT}/vendor/pokered/{f}").read())
+    types = {}; n = 0
+    for c in re.findall(r"^\s*(const_def|const_next|const)[ \t]*(\w*)", src("constants/type_constants.asm"), re.M):
+        if c[0] == "const": types[c[1]] = n; n += 1
+        else: n = int(c[1] or 0)
+    moves = {k + 1: (int(m[0]), types[m[1]], int(m[2]) / 100) for k, m in enumerate(re.findall(r"^\s*move \w+,\s*\w+,\s*(\d+),\s*(\w+),\s*(\d+)", src("data/moves/moves.asm"), re.M))}
+    factor = dict(SUPER_EFFECTIVE=2, NOT_VERY_EFFECTIVE=.5, NO_EFFECT=0)
+    return moves, {(types[a], types[b]): factor[f] for a, b, f in re.findall(r"^\s*db (\w+),\s*(\w+),\s*(\w+)", src("data/types/type_matchups.asm"), re.M)}
+MOVES, MATCHUPS = _battle_data()
+STEPS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 BALL_X = {CHARMANDER: 2, SQUIRTLE: 5, BULBASAUR: 8}
 
 def seconds(frames): return f"{frames / 59.73:.2f}s"
@@ -19,11 +39,18 @@ class Game(Rig):
     def check(self):
         if not self.started: return
         for i in (0, 1):
-            extra = self.r(i, "wCoopPartnerLive") & ~self.flags(1 - i)
+            extra = self.r(i, "wCoopPartnerLive") & 0x3F & ~self.flags(1 - i)
             assert not extra, f"unit {i} accepted flags its partner never sent: {extra:#x}"
             assert self.allow_same or not self.starter(0) or self.starter(0) != self.starter(1), "both players got the same starter"
             self.min_alive = min(self.min_alive, self.r(i, "wCoopAlive"))
-    def flags(self, i): return self.r(i, "wEventFlags", 0x9F8 // 8) >> 1 & 3
+    def flags(self, i):
+        """What unit i has achieved: bits 0-2 apprentices, bits 3-5 leaders."""
+        f = 0
+        for gym in range(3):
+            e = self.r(i, "wEventFlags", 0x9E8 // 8 + gym); f |= (e >> 2 & 1) << gym | (e >> 3 & 1) << (gym + 3)
+        return f
+    def beat_apprentice(self, i, gym): return self.flags(i) >> gym & 1
+    def beat_leader(self, i, gym): return self.flags(i) >> (gym + 3) & 1
     def linked(self): return all(self.r(i, "wCoopAlive") for i in (0, 1)) and self.r(0, "wCoopRole") != self.r(1, "wCoopRole")
     def starter(self, i): return {v: k for k, v in SPECIES.items()}.get(self.r(i, "wPlayerStarter"), 0)
     def ready(self, i): return self.r(i, "wCoopAlive") and self.r(i, "wCoopPartnerActive")
@@ -48,15 +75,54 @@ class Game(Rig):
         yield from self.mash(i, stop)
         yield from self.mash(i, lambda: self.r(i, "hWY") == 0x90, "b")
     def play(self, a=CHARMANDER, b=SQUIRTLE):
-        """From power-on to the gym's entrance, with a starter each."""
+        """From power-on to the field, with a starter each."""
         self.start()
         self.do(self.choose(0, a), self.choose(1, b), what="both choose a starter")
         assert (self.starter(0), self.starter(1)) == (a, b)
         self.do(self.leave(0), self.leave(1), what="both walk out to the field")
-        assert self.pos(0) == self.pos(1) == (9, 10)
-        self.do(self.enter_gym(0), self.enter_gym(1), what="both enter the gym")
+        assert self.pos(0) == self.pos(1) == (15, 22)
         self.min_alive = 99
         return self
+    # --- finding the way ---
+    def warps(self, i): return [(self.r(i, "wWarpEntries", 4 * k + 1), self.r(i, "wWarpEntries", 4 * k)) for k in range(self.r(i, "wNumberOfWarps"))]
+    def passable(self, i):
+        """Every tile that can be stood on right now, by the game's own rules."""
+        m = self.r(i, "wCurMap"); w, h = self.r(i, "wCurMapWidth"), self.r(i, "wCurMapHeight")
+        c = self.r(i, "wTilesetCollisionPtr") | self.r(i, "wTilesetCollisionPtr", 1) << 8; ok = set()
+        while (v := self.r(i, c)) != 0xFF: ok.add(v); c += 1
+        solid = {(self.r(i, f"wSprite{k:02}StateData2MapX") - 4, self.r(i, f"wSprite{k:02}StateData2MapY") - 4) for k in range(2, self.r(i, "wNumSprites") + 1)}
+        out = set()
+        for y in range(2 * h):
+            for x in range(2 * w):
+                b = self.r(i, "wOverworldMap", (y // 2 + 3) * (w + 6) + x // 2 + 3)
+                if BLOCKSETS[m][b * 16 + (y % 2 * 2 + 1) * 4 + x % 2 * 2] in ok and (x, y) not in solid: out.add((x, y))
+        return out
+    def route(self, i, to):
+        """Shortest way to a tile without stepping on a door, or None."""
+        ok = self.passable(i) - (set(self.warps(i)) - {to}); at = self.pos(i); prev = {at: None}; todo = [at]
+        for p in todo:
+            if p == to: break
+            for dx, dy in STEPS.values():
+                q = (p[0] + dx, p[1] + dy)
+                if q in ok and q not in prev: prev[q] = p; todo.append(q)
+        if to not in prev: return None
+        way = [to]
+        while prev[way[-1]]: way.append(prev[way[-1]])
+        return way[::-1]
+    def travel(self, i, x, y):
+        while self.pos(i) != (x, y):
+            for _ in range(60): # a door may be about to open
+                if way := self.route(i, (x, y)): break
+                yield
+            assert way, f"no way from {self.pos(i)} to {(x, y)} on map {self.r(i, 'wCurMap'):#x}"
+            yield from self.walk(i, *way[1])
+    def talk(self, i, k):
+        """Face something and press A until a text box opens."""
+        yield from self.tap(i, k, 4, 12)
+        while self.r(i, "hWY"): yield from self.tap(i, "a", 4, 16)
+    def close(self, i):
+        for _ in range(20): yield
+        yield from self.mash(i, lambda: self.r(i, "hWY") == 0x90, "b")
     def go(self, i, k, to):
         """Hold a direction until another map has loaded."""
         self.key(i, k, 1)
@@ -64,109 +130,278 @@ class Game(Rig):
         self.key(i, k, 0)
         for _ in range(100): yield
     def leave(self, i):
-        """From the starter room to the field."""
-        yield from self.path(i, (4, 9), (4, 12))
+        """From wherever we are indoors to the field."""
+        m = self.r(i, "wCurMap")
+        if m == FIELD: return
+        x, y = {BUILDING: (4, 12), CENTER: (3, 6)}.get(m, (4, 14))
+        yield from self.travel(i, x, y)
         yield from self.go(i, "down", FIELD)
-    def enter(self, i):
-        yield from self.path(i, (9, 10))
-        yield from self.go(i, "up", BUILDING)
-    def enter_gym(self, i):
-        """Nothing leads to the gym yet, so make the building's door lead there."""
-        yield from self.path(i, (9, 10))
-        assert self.r(i, "wWarpEntries", 3) == BUILDING
-        self.L.unit_write(self.p, i, self.sym["wWarpEntries"] + 3, GYM)
-        yield from self.go(i, "up", GYM)
-        yield from self.path(i, (4, 18))
+        yield from self.close(i)
+    def enter(self, i, to=BUILDING):
+        """From the field, through a door."""
+        x, y = FIELD_DOORS[to]
+        yield from self.travel(i, x, y + 1)
+        yield from self.go(i, "up", to)
+        yield from self.close(i)
+    def visit(self, i, gym):
+        if self.r(i, "wCurMap") != GYM_MAPS[gym]:
+            yield from self.leave(i)
+            yield from self.enter(i, GYM_MAPS[gym])
     def door(self, i, n):
         """True if a door is open in unit i's map."""
-        y = {1: 5, 2: 2, "lobby": 3, "starter": 6}[n]
+        y = {"leader": 3, "lobby": 3, "starter": 6}[n]
         return self.r(i, "wOverworldMap", (y + 3) * (5 + 6) + 3 + 2) in (0x05, 0x04)
     def idle(self, i):
         return not self.r(i, "wIsInBattle") and not self.r(i, "wJoyIgnore") and not self.r(i, "wRedsHouse2FCurScript")
-    def type_move_first(self, i):
-        """The bots always use the first move, so make that Ember, Water Gun or Vine Whip."""
-        moves, pp = self.sym["wPartyMon1Moves"], self.sym["wPartyMon1PP"]
-        slot = next(k for k in range(4) if self.r(i, moves + k) in (52, 55, 22))
-        for a in (moves, pp):
-            first, best = self.r(i, a), self.r(i, a + slot)
-            self.L.unit_write(self.p, i, a, best); self.L.unit_write(self.p, i, a + slot, first)
-        self.L.unit_write(self.p, i, pp, 30) # and never let it run out
-    def fight(self, i, n):
-        """Walk into trainer n's view, win, and return to the overworld."""
-        def bot():
-            self.type_move_first(i)
-            won = lambda: self.flags(i) >> (n - 1) & 1
-            for attempt in range(5): # the bot only uses its first move, so it may still lose
-                if n == 2 and self.pos(i)[1] > 12: yield from self.path(i, (4, 16), (2, 16), (2, 12), (4, 12))
-                yield from self.walk(i, 4, {1: 15, 2: 9}[n])
-                for _ in range(30): yield
-                yield from self.mash(i, lambda: self.idle(i) and (won() or self.pos(i) == (4, 18)))
-                for _ in range(60): yield
-                yield from self.mash(i, lambda: self.r(i, "hWY") == 0x90, "b") # progress is only sent once the text is closed
-                if won(): break
-            for _ in range(60): yield
-        return bot()
+    # --- battles, as a sensible player would fight them ---
+    def best_move(self, i):
+        """The slot of the move that should do the most damage, or None if we can only struggle."""
+        best = (0, None); foe = [self.r(i, "wEnemyMonType", k) for k in (0, 1)]; own = [self.r(i, "wBattleMonType", k) for k in (0, 1)]
+        for k in range(4):
+            m = self.r(i, "wBattleMonMoves", k)
+            if not m or not self.r(i, "wBattleMonPP", k) & 0x3F: continue
+            power, type, accuracy = MOVES[m]; score = 1 + power * accuracy * (1.5 if type in own else 1)
+            for f in set(foe): score *= MATCHUPS.get((type, f), 1)
+            best = max(best, (score, k), key=lambda b: b[0])
+        return best[1]
+    def battle(self, i, stop):
+        """Fight, and press A through everything else, until stop()."""
+        def text(x, y, s): return all(self.r(i, "wTileMap", y * 20 + x + k) == (ord(c) - 65 + 0x80 if c.isupper() else ord(c) - 97 + 0xA0) for k, c in enumerate(s))
+        alive = lambda k: self.r(i, f"wPartyMon{k + 1}HP") | self.r(i, f"wPartyMon{k + 1}HP", 1)
+        while not stop():
+            k = "a"
+            if self.r(i, "wIsInBattle") == 2:
+                if text(1, 9, "TYPE"):
+                    slot = self.best_move(i)
+                    if slot is not None and self.r(i, "wCurrentMenuItem") != slot + 1: k = "down"
+                elif text(1, 14, "Bring"):
+                    if alive(self.r(i, "wPlayerMonNumber")): k = "b" # asked whether to change; no
+                    elif not alive(self.r(i, "wCurrentMenuItem")): k = "down"
+            yield from self.tap(i, k, 3, 9)
+    def lead_with(self, i, species):
+        """Put a Pokémon first in the party, through the menus."""
+        n = self.r(i, "wPartyCount"); slot = next(k for k in range(n) if self.r(i, "wPartySpecies", k) == species)
+        if slot:
+            yield from self.tap(i, "start", 4, 40)
+            while self.r(i, "wCurrentMenuItem"): yield from self.tap(i, "up", 4, 12)
+            yield from self.tap(i, "a", 4, 90)
+            while self.r(i, "wCurrentMenuItem") != slot: yield from self.tap(i, "down", 4, 12)
+            for k in ("a", "down", "a"): yield from self.tap(i, k, 4, 30)
+            while self.r(i, "wCurrentMenuItem"): yield from self.tap(i, "up", 4, 12)
+            yield from self.tap(i, "a", 4, 90)
+            assert self.r(i, "wPartySpecies") == species, "could not change the party's order"
+            for _ in range(3): yield from self.tap(i, "b", 4, 60)
+    losses = 0
+    def fight(self, i, gym, leader=False, tries=8):
+        """Go and beat a gym's apprentice or leader, from anywhere, as often as it takes."""
+        won = lambda: (self.beat_leader if leader else self.beat_apprentice)(i, gym)
+        for _ in range(tries):
+            yield from self.visit(i, gym)
+            yield from (self.travel(i, 4, 3) if leader else self.travel(i, 6, 11))
+            yield from self.talk(i, "up" if leader else "right")
+            yield from self.mash(i, lambda: self.r(i, "wIsInBattle"))
+            yield from self.battle(i, lambda: self.idle(i) and (won() or self.r(i, "wCurMap") == BUILDING))
+            for _ in range(90): yield
+            yield from self.close(i) # progress is only sent once the text is closed
+            if won():
+                for _ in range(90): yield
+                yield from self.close(i)
+                return
+            self.losses += 1
+        raise AssertionError(f"player {i + 1} can't win in gym {gym}")
     def path(self, i, *points):
         def bot():
             for x, y in points: yield from self.walk(i, x, y)
         return bot()
-    def do(self, a=None, b=None, limit=12000, what="bots to finish"):
+    def do(self, a=None, b=None, limit=25000, what="bots to finish"):
         self.bots = [a, b]
         self.until(lambda: self.bots == [None, None], limit, what)
     def pos(self, i): return self.r(i, "wXCoord"), self.r(i, "wYCoord")
 
-def playthrough(a, b, **k):
-    g = Game(**k).play(a, b)
-    assert not any(g.door(i, n) for i in (0, 1) for n in (1, 2)), "doors should start closed"
-    g.do(b=g.path(1, (2, 18), (2, 12), (4, 12), (4, 9)), limit=3000)
-    assert g.pos(1)[1] >= 11, f"walked through a closed door: {g.pos(1)}"
-    g.do(b=g.path(1, (2, 12), (2, 18)), limit=3000)
-    g.bots = [g.fight(0, 1), None]
-    g.until(lambda: g.flags(0) & 1, 12000, "player 1 beats trainer 1"); t = g.t
-    g.until(lambda: g.r(1, "wCoopPartnerLive") & 1, 600, "player 2 hears about it"); lat = g.t - t
-    g.until(lambda: g.door(1, 1), 600, "player 2's door opens"); lat2 = g.t - t
-    g.shot("door-opened")
-    assert not g.door(0, 1), "player 1's own door must stay closed"
-    g.do(g.bots[0], g.mash(1, lambda: g.t > t + 240))
-    g.do(b=g.fight(1, 1)); g.until(lambda: g.door(0, 1), 600, "player 1's first door")
-    g.do(g.path(0, (2, g.pos(0)[1]), (2, 12), (4, 12), (4, 9)), g.path(1, (2, g.pos(1)[1]), (2, 12), (4, 12), (4, 9)))
-    g.do(g.fight(0, 2), g.fight(1, 2), what="both beat trainer 2 at the same time")
-    g.until(lambda: g.door(0, 2) and g.door(1, 2), 900, "second doors")
-    g.shot("second-doors")
-    ys = [g.pos(i)[1] for i in (0, 1)]
-    g.do(*[g.path(i, (2, ys[i]), (2, 6), (4, 6), (4, 3)) for i in (0, 1)])
-    if not g.pos(0) == g.pos(1) == (4, 3): g.shot("goal-failure")
-    assert g.pos(0) == g.pos(1) == (4, 3), (g.pos(0), g.pos(1))
-    g.shot("goal")
-    assert g.min_alive > 0, "link dropped during play"
-    return f"flag crossed in {seconds(lat)}, door open in {seconds(lat2)}; link margin never below {g.min_alive}/90 frames"
+def cheat(g, i, gym, bits):
+    """Give unit i a gym's event flags. 1 = beat the apprentice, 2 = beat the leader, 4 = has the reward."""
+    a = g.sym["wEventFlags"] + 0x9E8 // 8 + gym; g.L.unit_write(g.p, i, a, g.r(i, a) | bits << 2)
 
-def playthrough_dmg(): return playthrough(CHARMANDER, SQUIRTLE, offset=23, ratio=1.0001)
-def playthrough_color(): return playthrough(BULBASAUR, CHARMANDER, offset=51, ratio=0.9998, cgb=True)
+def playthrough(a, b, seed=0, **k):
+    """The whole first area, as it is meant to be played."""
+    rnd = random.Random(seed); g = Game(offset=rnd.uniform(0, 60), ratio=1 + rnd.uniform(-2e-4, 2e-4), **k).play(a, b); mons = (a, b)
+    # One player's starter is the type of the other's target gym. They open the first door.
+    p = next(i for i in (0, 1) if OWN[mons[i]] == TARGET[mons[1 - i]]); q = 1 - p
+    first, second = TARGET[mons[q]], TARGET[mons[p]]
+    bots = lambda x, y: (x, y) if p == 0 else (y, x)
+    assert g.route(p, (15, 6)) is None, "the guard doesn't block the Pokémon Center"
+    g.do(*bots(None, g.visit(q, first))); assert not g.door(q, "leader") and g.route(q, (4, 3)) is None, "the leader's door should start closed"
+    g.bots = list(bots(g.fight(p, first), None)); g.until(lambda: g.r(p, "wCoopMyFlags"), 25000, "the first apprentice"); t = g.t
+    g.until(lambda: g.door(q, "leader"), 600, "the partner's door opens"); lat = g.t - t; g.frames(40); g.shot(f"gym-door-{first}"); g.do(*g.bots)
+    assert not g.door(p, "leader"), "the player's own door must stay closed"
+    g.do(*bots(None, g.fight(q, first, leader=True)))
+    assert g.r(q, "wPartyCount") == 2 and g.r(q, "wPartySpecies", 1) == REWARD[first], "no reward"
+    g.do(*bots(g.visit(p, second), g.lead_with(q, REWARD[first]))); assert g.route(p, (4, 3)) is None
+    before = g.losses
+    g.do(*bots(None, g.fight(q, second))); g.until(lambda: g.door(p, "leader"), 600, "the second door"); hard = g.losses - before
+    g.do(*bots(None, g.leave(q))); assert g.route(q, (15, 6)) is None, "one gym must not be enough"
+    g.do(*bots(g.fight(p, second, leader=True), None)); assert g.r(p, "wPartySpecies", 1) == REWARD[second]
+    g.do(*bots(g.leave(p), g.mash(q, lambda: g.t > t + 9e9 or (g.r(q, "wCoopNewsShown") & 0x40 and g.r(q, "hWY") == 0x90), "b")))
+    g.frames(120); g.do(g.close(0), g.close(1)); g.shot("gate-open")
+    g.do(g.enter(0, CENTER), g.enter(1, CENTER))
+    assert g.min_alive > 0, "link dropped during play"
+    return g, lat, hard
+
+def summary(r): return f"door open {seconds(r[1])} after the win; {r[0].losses} fights lost on the way, {r[2]} of them with the reward; {seconds(r[0].t)} in all"
+PAIRS = [(a, b) for a in (1, 2, 3) for b in (1, 2, 3) if a != b]
+def playthrough_pair(n): return summary(playthrough(*PAIRS[n], seed=n, cgb=n % 2 == 1))
+
+def pokemon_center():
+    """Heal, trade, trade back, and go on to the next area."""
+    g = at_center(20, rewards=True)
+    for i in (0, 1): g.L.unit_write(g.p, i, g.sym["wPartyMon1HP"], 0); g.L.unit_write(g.p, i, g.sym["wPartyMon1HP"] + 1, 1)
+    def heal(i):
+        yield from g.travel(i, 3, 3); yield from g.talk(i, "up")
+        yield from g.mash(i, lambda: g.r(i, "wPartyMon1HP", 1) > 1)
+        for _ in range(60): yield
+        yield from g.mash(i, lambda: g.r(i, "hWY") == 0x90, "b")
+    g.do(heal(0), heal(1)); full = lambda i, k: [g.r(i, f"wPartyMon{k}{n}", o) for n in ("HP", "MaxHP") for o in (0, 1)]
+    for i in (0, 1):
+        for k in (1, 2): h = full(i, k); assert h[:2] == h[2:], f"not healed: {h}"
+    g.shot("center")
+    party = lambda i: [g.r(i, "wPartySpecies", k) for k in range(g.r(i, "wPartyCount"))]
+    before = [party(0), party(1)]
+    trade(g, "trade"); after = [party(0), party(1)]
+    assert after == [[before[0][1], before[1][0]], [before[1][1], before[0][0]]], (before, after)
+    g.frames(300); assert g.linked() and all(g.r(i, "wCurMap") == CENTER for i in (0, 1)), "co-op link didn't come back"
+    g.shot("after-trade")
+    trade(g); assert g.linked()
+    # what was saved agrees with what we have
+    now = party(1); restart(g, 1, "continue_game"); assert party(1) == now, "the trade wasn't saved"
+    g.do(b=g.mash(1, lambda: g.text_done(1))); g.do(b=g.leave(1)); g.do(b=g.enter(1, CENTER))
+    def onward(i): yield from g.travel(i, 9, 6); yield from g.go(i, "down", AREA_2)
+    g.do(onward(0), onward(1)); assert g.pos(0) == g.pos(1) == (9, 6); g.do(b=g.path(1, (9, 7), (11, 7))); g.frames(60); g.shot("area-2")
+    assert g.r(0, "wSprite01StateData1ImageIndex") != 0xFF, "partner not shown in the next area"
+    def back(i): yield from g.go(i, "up", CENTER)
+    g.do(a=back(0)); assert g.pos(0) == (9, 7); g.do(a=g.leave(0)); assert g.pos(0) == (15, 6)
+    return f"healed, {before} became {after}, saved, reached the next area and came back"
+
+def to_desk(g, i):
+    yield from g.travel(i, 11, 3); yield from g.talk(i, "up")
+    yield from g.mash(i, lambda: g.r(i, "wCoopMyFlags") & 0x40)
+def trade(g, shot=None, glitch=None):
+    """Both players trade the first Pokémon in their party. glitch() is called at the menu."""
+    g.do(to_desk(g, 0), None); g.frames(120); assert not g.r(0, "wCoopSuspended"), "didn't wait for the partner"
+    g.do(b=to_desk(g, 1)); g.until(lambda: g.r(0, "wCoopSuspended") and g.r(1, "wCoopSuspended"), 600, "both at the trade desk")
+    menu = lambda i: g.r(i, "wTileMap", 16 * 20 + 2) == 0x82 and g.r(i, "wTileMap", 16 * 20 + 7) == 0x8B # CANCEL
+    g.until(lambda: menu(0) and menu(1), 3000, "trade menu"); g.frames(60)
+    if shot: g.shot(shot)
+    if glitch: glitch()
+    def offer(i):
+        yield from g.tap(i, "a", 4, 40); yield from g.tap(i, "right", 4, 40); yield from g.tap(i, "a", 4, 40)
+        yield from g.mash(i, lambda: g.r(i, "wPartySpecies") != old[i]) # the first choice is TRADE
+        for _ in range(300): yield
+        yield from g.mash(i, lambda: menu(i), "b")
+    old = [g.r(i, "wPartySpecies") for i in (0, 1)]
+    g.do(offer(0), offer(1), limit=9000, what="the trade")
+    def leave(i):
+        for _ in range(60): yield
+        while g.r(i, "wCurrentMenuItem") != g.r(i, "wPartyCount") - 1: yield from g.tap(i, "down", 4, 12)
+        for k in ("down", "a"): yield from g.tap(i, k, 4, 30)
+        while g.r(i, "wCoopSuspended"): yield
+        for _ in range(60): yield
+        yield from g.close(i)
+    g.do(leave(0), leave(1), limit=4000, what="leaving the trade screen"); g.frames(60)
+    for i in (0, 1): assert not g.r(i, "wFontLoaded") and g.r(i, "wSprite03StateData1ImageIndex") != 0xFF and not g.r(i, "wJoyIgnore"), "still busy after the trade"
+    g.until(g.linked, 1500, "the co-op link to return")
+
+def at_center(seed=0, rewards=False):
+    g = Game(offset=10 + seed).play()
+    for i, gym in ((0, GRASS), (1, FIRE)): cheat(g, i, gym, 3 if rewards else 7)
+    g.frames(120); g.do(g.close(0), g.close(1)); g.frames(60); g.do(g.close(0), g.close(1))
+    if rewards:
+        for _ in range(2): g.do(g.visit(0, GRASS), g.visit(1, FIRE)); g.frames(120); g.do(g.close(0), g.close(1))
+        g.do(g.leave(0), g.leave(1))
+    g.do(g.enter(0, CENTER), g.enter(1, CENTER)); return g
+
+def trade_unplugged(seed):
+    """The cable comes out while both look at the trade menu, and goes back in."""
+    rnd = random.Random(seed); g = at_center(30 + seed); a, b = (g.r(i, "wPartySpecies") for i in (0, 1))
+    def glitch():
+        for _ in range(8):
+            g.cable(False); g.L.pair_run(g.p, __import__("ctypes").c_double(rnd.uniform(0, 3e6))); g.cable(True); g.frames(rnd.randint(1, 20))
+    trade(g, glitch=glitch); assert (g.r(0, "wPartySpecies"), g.r(1, "wPartySpecies")) == (b, a)
+    return "carried on once it was back in"
+
+def trade_desk_alone():
+    """Waiting can be cancelled, and survives the partner disconnecting, at any moment."""
+    g = at_center(); n = 0
+    g.do(a=to_desk(g, 0)); g.key(0, "b", 1); g.until(lambda: not g.r(0, "wCoopMyFlags") & 0x40, 200, "cancelling"); g.key(0, "b", 0)
+    g.do(a=g.close(0)); g.frames(60); assert not g.r(1, "wCoopPartnerLive") & 0x40
+    g.do(a=to_desk(g, 0)); g.cable(False); g.until(lambda: not g.r(0, "wCoopMyFlags") & 0x40, 400, "giving up"); g.do(a=g.close(0))
+    assert g.pos(0) == (11, 3) and not g.r(0, "wCoopSuspended"), (g.pos(0), g.r(0, "wCoopSuspended"))
+    g.do(a=g.mash(0, lambda: g.r(0, "hWY") == 0)); g.do(a=g.close(0)); g.cable(True); g.until(g.linked, 1500, "link")
+    # one cancels in the very moment that the other arrives: both must agree
+    for wait in range(0, 60, 4):
+        g.do(a=to_desk(g, 0)); g.do(b=to_desk(g, 1)); g.frames(wait); g.key(0, "b", 1); g.frames(150); g.key(0, "b", 0)
+        s = [g.r(i, "wCoopSuspended") for i in (0, 1)]; assert s[0] == s[1], f"only one of them went on to trade ({wait}): {s}"
+        n += s[0]
+        if s[0]: return f"cancelled, disconnected, and cancelled {wait // 4} times at the last moment without disagreeing"
+        g.key(1, "b", 1); g.frames(30); g.key(1, "b", 0); g.do(g.close(0), g.close(1))
+    return "cancelled and disconnected"
 
 def news_arrives_mid_battle():
     g = Game(offset=11).play()
+    g.do(b=g.visit(1, FIRE))
     def enter(i):
-        yield from g.walk(i, 4, 15)
-        yield from g.mash(i, lambda: g.r(i, "wIsInBattle") == 2)
+        yield from g.travel(i, 6, 11); yield from g.talk(i, "right"); yield from g.mash(i, lambda: g.r(i, "wIsInBattle") == 2)
         for _ in range(600): yield
-    g.do(b=enter(1))
-    g.do(a=g.fight(0, 1))
+    g.do(b=enter(1)); g.do(a=g.fight(0, FIRE))
     assert g.r(1, "wIsInBattle") == 2, "player 2 should still be in battle"
-    g.until(lambda: g.r(1, "wCoopPartnerLive") & 1, 300, "news during battle")
-    g.do(b=g.mash(1, lambda: g.flags(1) & 1 and g.door(1, 1)))
-    assert g.min_alive > 0
-    return "received mid-battle, door open afterwards"
+    g.until(lambda: g.r(1, "wCoopPartnerLive") & 1 << FIRE, 300, "news during battle")
+    g.do(b=g.battle(1, lambda: g.idle(1) and (g.beat_apprentice(1, FIRE) or g.r(1, "wCurMap") == BUILDING)))
+    g.do(b=g.visit(1, FIRE)); g.frames(60); assert g.door(1, "leader") and g.r(1, "wCoopNewsShown") & 1 << FIRE and g.min_alive > 0
+    return "received mid-battle, announced and door open afterwards"
 
 def cable_pulled_mid_battle():
-    g = Game(offset=5).play()
-    g.bots = [g.fight(0, 1), None]
-    g.until(lambda: g.r(0, "wIsInBattle") == 2, 3000, "battle"); g.frames(200); g.cable(False)
-    g.until(lambda: g.bots[0] is None, 12000, "win while unplugged"); g.frames(300)
-    assert not g.r(1, "wCoopPartnerLive") and not g.linked()
+    g = Game(offset=5).play(); g.do(b=g.visit(1, FIRE))
+    g.bots = [g.fight(0, FIRE), None]
+    g.until(lambda: g.r(0, "wIsInBattle") == 2, 6000, "battle"); g.frames(200); g.cable(False)
+    g.until(lambda: g.bots[0] is None, 20000, "win while unplugged"); g.frames(300)
+    assert not g.r(1, "wCoopPartnerLive") and not g.linked() and not g.door(1, "leader")
     g.cable(True); t = g.t
-    g.until(lambda: g.door(1, 1), 1800, "door after reconnecting")
+    g.until(lambda: g.door(1, "leader"), 1800, "door after reconnecting")
     return f"caught up {seconds(g.t - t)} after replugging"
+
+def every_gym(gym):
+    """Each gym alone: its door, trainers and reward, and that nothing happens twice."""
+    other = (gym + 1) % 3; me = {v: k for k, v in TARGET.items()}[gym]; g = Game(offset=40 + gym).play(me, me % 3 + 1)
+    g.do(a=g.visit(0, gym)); assert g.route(0, (4, 3)) is None
+    cheat(g, 1, other, 1); g.frames(120); g.do(a=g.close(0)); assert not g.door(0, "leader"), "the wrong gym's door opened"
+    g.frames(30); g.shot(f"gym-{gym}")
+    cheat(g, 1, gym, 1); g.until(lambda: g.r(0, "hWY") == 0, 200, "the news"); g.frames(60); g.shot(f"gym-news-{gym}"); g.do(a=g.close(0)); assert g.door(0, "leader")
+    def talk():
+        yield from g.travel(0, 4, 3); yield from g.talk(0, "up")
+        for _ in range(60): yield
+    g.do(a=talk()); g.shot(f"gym-leader-{gym}")
+    g.do(a=g.close(0)) if not g.r(0, "wJoyIgnore") else None
+    g.bots = [g.mash(0, lambda: g.r(0, "wIsInBattle") == 2), None]; g.until(lambda: g.bots[0] is None, 3000, "battle"); g.frames(500); g.shot(f"gym-battle-{gym}")
+    g.do(a=g.battle(0, lambda: g.idle(0) and (g.beat_leader(0, gym) or g.r(0, "wCurMap") == BUILDING)))
+    if not g.beat_leader(0, gym): g.do(a=g.fight(0, gym, leader=True))
+    g.frames(90); g.do(a=g.close(0)); g.frames(200); assert g.r(0, "wPartyCount") == 2 and g.r(0, "wPartySpecies", 1) == REWARD[gym]
+    g.do(a=g.leave(0)); g.do(a=g.visit(0, gym)); g.frames(200); assert g.r(0, "wPartyCount") == 2 and g.door(0, "leader") and g.r(0, "hWY") == 0x90
+    g.do(a=talk()); g.frames(60); assert not g.r(0, "wIsInBattle"); g.do(a=g.close(0)); assert g.idle(0)
+    return "door, leader and reward are right, and only happen once"
+
+def gate():
+    """The guard steps aside for two different gyms, whoever won them, and only then."""
+    done = []
+    for wins in ([(0, GRASS), (1, FIRE)], [(1, WATER), (1, GRASS)], [(0, FIRE), (0, WATER)]):
+        g = Game(offset=8).play(); shut = lambda i: g.route(i, (15, 6)) is None
+        for i in (0, 1):
+            for gym in range(3): cheat(g, i, gym, 1) # apprentices don't count
+        g.L.unit_write(g.p, 0, g.sym["wCoopNewsShown"], 7); g.L.unit_write(g.p, 1, g.sym["wCoopNewsShown"], 7)
+        a, b = wins; cheat(g, *a, 7); cheat(g, 1 - a[0], a[1], 7); g.frames(200); g.do(g.close(0), g.close(1)); g.frames(60)
+        assert shut(0) and shut(1), "the same gym counted twice"
+        cheat(g, *b, 7); g.until(lambda: not shut(0) and not shut(1), 400, "the guard to move")
+        for _ in range(3): g.frames(60); g.do(g.close(0), g.close(1))
+        g.do(g.travel(0, 15, 6), g.travel(1, 14, 7)); g.frames(30); g.shot("guard-aside"); done.append(1)
+    return f"{len(done)} ways to win two gyms"
 
 def find_each_other(seed):
     """Time to link from power-on with random offset and clock drift, then after replugging."""
@@ -249,23 +484,24 @@ def cable_glitch(part, parts=4, steps=32, **k):
     assert worst < 45, f"{slow} of {len(took)} glitches took over 45 frames; worst {worst}"
     return f"{len(took)} glitches, slowest recovery {worst} frames"
 
-def blackout():
-    g = Game(offset=9).play()
+def blackout(gym):
+    """Losing to an apprentice or a leader is a loss: back to the start, healed, with nothing won."""
+    me = {v: k for k, v in TARGET.items()}[gym]; g = Game(offset=9 + gym).play(me, me % 3 + 1)
+    cheat(g, 1, gym, 1); g.frames(100); g.do(a=g.close(0))
     def weaken():
-        if g.r(0, "wIsInBattle") == 2 and g.r(0, "wBattleMonHP", 1) > 1:
-            g.L.unit_write(g.p, 0, g.sym["wBattleMonHP"], 0); g.L.unit_write(g.p, 0, g.sym["wBattleMonHP"] + 1, 1)
-        if g.r(0, "wIsInBattle") == 2: # and make sure it can't win by accident
-            g.L.unit_write(g.p, 0, g.sym["wBattleMonAttack"], 0); g.L.unit_write(g.p, 0, g.sym["wBattleMonAttack"] + 1, 1)
-    g.watch.append(weaken)
-    g.bots = [g.path(0, (4, 15)), None]
-    g.until(lambda: g.r(0, "wIsInBattle") == 2, 3000, "battle")
-    g.bots[0] = g.mash(0, lambda: False)
-    g.until(lambda: g.r(0, "wIsInBattle") == 0xFF or g.flags(0) & 1, 9000, "a result")
-    assert not g.flags(0) & 1, "bot won before losing; test needs adjusting"
-    g.until(lambda: g.pos(0) == (4, 18) and g.r(0, "wIsInBattle") == 0, 2000, "return to the start"); g.bots[0] = None
-    g.watch.remove(weaken); g.frames(200)
-    assert g.r(0, "wCurMap") == GYM and g.r(0, "wPartyMon1HP", 1) > 1 and g.linked()
-    return "back at the start, healed, still linked"
+        if g.r(0, "wIsInBattle") == 2: # one HP left, and no strength to win by accident
+            for v in ("wBattleMonHP", "wBattleMonAttack", "wBattleMonSpecial"):
+                if g.r(0, v) or g.r(0, v, 1) > 1: g.L.unit_write(g.p, 0, g.sym[v], 0); g.L.unit_write(g.p, 0, g.sym[v] + 1, 1)
+    def lose(leader):
+        yield from g.visit(0, gym); yield from (g.travel(0, 4, 3) if leader else g.travel(0, 6, 11)); yield from g.talk(0, "up" if leader else "right")
+        yield from g.mash(0, lambda: g.r(0, "wIsInBattle") == 2); yield from g.mash(0, lambda: g.idle(0) and not g.r(0, "wIsInBattle"))
+        for _ in range(200): yield
+        yield from g.close(0)
+    for leader in (False, True):
+        g.watch.append(weaken); g.do(a=lose(leader), limit=15000); g.watch.remove(weaken)
+        assert not g.flags(0) and g.r(0, "wCurMap") == BUILDING and g.pos(0) == (4, 3), f"lost, but has {g.flags(0):#x} on map {g.r(0, 'wCurMap'):#x}"
+        assert g.r(0, "wPartyMon1HP", 1) > 1 and g.linked() and g.door(0, "lobby") and g.door(0, "starter") and g.r(0, "wPartyCount") == 1
+    g.do(a=g.fight(0, gym, leader=True)); return "back in the starting building, healed, still linked, and can try again"
 
 def save(g, i):
     def bot():
@@ -284,17 +520,20 @@ def restart(g, i, how="new_game"):
 def save_and_continue():
     """Continuing starts in the lobby, waits for the partner, and keeps all progress."""
     g = Game(offset=9).play()
-    g.do(a=g.fight(0, 1)); g.do(b=g.mash(1, lambda: g.r(1, "wCoopDoorsShown") & 1 and g.idle(1)))
-    g.frames(120); save(g, 1); g.cable(False); restart(g, 1, "continue_game")
+    g.do(a=g.fight(0, FIRE)); g.frames(120); g.do(b=g.close(1)); g.do(b=g.fight(1, FIRE, leader=True))
+    save(g, 1); g.cable(False); restart(g, 1, "continue_game")
     assert g.pos(1) == (4, 3), f"continued at {g.pos(1)}, not in the lobby"
-    assert g.starter(1) == SQUIRTLE and g.r(1, "wPartyCount") == 1
-    assert g.r(1, "wCoopPartnerFlags") & 1 and g.door(1, "starter"), "saved progress was lost"
+    assert g.starter(1) == SQUIRTLE and g.r(1, "wPartyCount") == 2
+    assert g.r(1, "wCoopPartnerFlags") == 1 << FIRE and g.door(1, "starter"), "saved progress was lost"
     g.frames(300); assert not g.door(1, "lobby"), "lobby door opened without a partner"
+    assert g.r(1, "hWY") == 0x90, "old news announced again"
     g.shot("continue-in-lobby")
     g.cable(True); g.do(b=g.mash(1, lambda: g.text_done(1)))
-    g.do(b=g.leave(1)); g.do(b=g.enter_gym(1)); assert g.pos(1) == (4, 18) and g.door(1, 1), "gym progress was lost"
-    save(g, 1); g.do(b=g.path(1, (4, 19))); g.do(b=g.go(1, "down", FIELD)); assert g.pos(1) == (9, 10)
-    return "waited in the lobby, then walked back to the gym and out again"
+    g.do(b=g.visit(1, FIRE)); g.frames(100); assert g.door(1, "leader") and g.r(1, "wPartyCount") == 2 and g.r(1, "hWY") == 0x90, "gym progress was lost"
+    save(g, 1); g.do(b=g.leave(1)); assert g.pos(1) == (18, 14)
+    # a new game forgets all of it, but still hears of the partner's win
+    restart(g, 1); assert not g.flags(1) and not g.r(1, "wPartyCount"); g.do(b=g.mash(1, lambda: g.text_done(1) and g.r(1, "wCoopNewsShown")))
+    return "waited in the lobby with all progress; a new game starts afresh"
 
 def lobby_waits_for_partner():
     g = Game(offset=30, cable=False)
@@ -422,18 +661,21 @@ def field():
         d = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}; trail = []; seen.add(g.pos(i)); tried = set()
         while True:
             x, y = g.pos(i)
-            k = next((k for k, (a, b) in d.items() if (x + a, y + b) not in seen and (x, y, k) not in tried and (x + a, y + b) != (9, 9)), None)
+            k = next((k for k, (a, b) in d.items() if (x + a, y + b) not in seen and (x, y, k) not in tried and (x + a, y + b) not in FIELD_DOORS.values()), None)
             if k:
                 tried.add((x, y, k)); yield from step(k)
                 if g.pos(i) != (x, y): seen.add(g.pos(i)); trail.append(k)
             elif trail:
                 yield from step(back[trail.pop()]); assert g.pos(i) != (x, y), "blocked on the way back"
             else: return
-    g.do(a=explore(0), limit=30000)
-    assert all(2 <= x <= 17 and 2 <= y <= 15 for x, y in seen), "walked into the trees"
-    g.do(a=g.path(0, (9, 11), (7, 11), (7, 10))); g.do(a=g.tap(0, "up", 4, 20)); g.do(a=g.tap(0, "a", 4, 90))
-    assert g.r(0, "hWY") == 0, "the sign says nothing"
-    g.shot("field-sign"); g.do(a=g.mash(0, lambda: g.r(0, "hWY") == 0x90, "b")); g.do(a=g.path(0, (7, 11), (9, 11)))
+    g.do(a=explore(0), limit=60000)
+    assert all(2 <= x <= 29 and 2 <= y <= 23 for x, y in seen), "walked into the trees"
+    assert seen == {p for p in g.passable(0) - set(g.warps(0)) if g.route(0, p)}, "the route finder disagrees with the game"
+    assert all((x, y + 1) in seen for m, (x, y) in FIELD_DOORS.items() if m != CENTER) and (15, 6) not in seen
+    for x, y in ((13, 21), (3, 13), (13, 13), (23, 13)):
+        g.do(a=g.travel(0, x, y + 1)); g.do(a=g.talk(0, "up")); g.frames(90); g.shot(f"field-sign-{x}-{y}"); g.do(a=g.close(0))
+    g.do(a=g.travel(0, 15, 7)); g.do(a=g.talk(0, "up")); g.frames(90); g.shot("guard"); g.do(a=g.close(0))
+    for m in GYM_MAPS.values(): g.do(a=g.enter(0, m)); assert g.pos(0) == (4, 15); g.do(a=g.leave(0))
     # back inside, with everything as it was
     g.do(g.enter(0), g.enter(1)); g.shot("back-inside")
     assert g.pos(0) == (4, 13) and g.door(0, "lobby") and g.door(0, "starter")
@@ -460,18 +702,21 @@ def see_each_other(seed):
             if wc: own += s8(g.r(i, f"wSpritePlayerStateData1{a}StepVector")) * (8 - wc) * 2
             out.append((g.r(i, f"wSprite01StateData1{a}Pixels") - base + own + 128 - own % 256 + 0) % 256 - 128 + own % 256)
         return tuple(out)
-    seen = [None, None]; stats = {"jump": 0, "lag": 0, "shown": 0}; tracking = [False]; behind = [0, 0]
+    seen = [None, None]; stats = {"jump": 0, "lag": 0, "shown": 0}; tracking = [False]; behind = [0, 0]; walk = [(0, 0), (0, 0)]; gap = [1, 1]
     def track():
         """Runs every frame."""
         for i in (0, 1):
             same = g.r(0, "wCurMap") == g.r(1, "wCurMap"); a = place(i); b = g.pos(1 - i)
             if not tracking[0] or not same or not shown(i): seen[i] = None; behind[i] = 0; continue
+            # A step's counter runs out just before the position changes. Between the two, pixels() is a step off.
+            last, walk[i] = walk[i], (g.r(i, "wWalkCounter"), g.pos(i))
+            if last[0] and not walk[i][0] and last[1] == walk[i][1]: gap[i] = 2; continue
             stats["shown"] += 1; now = pixels(i)
             if seen[i] is not None:
                 d = [abs((p - q + 128) % 256 - 128) for p, q in zip(now, seen[i])]
-                stats["jump"] = max(stats["jump"], max(d)); assert max(d) <= 6 and min(d) <= 2, f"partner jumped by {d} pixels at {a}"
+                stats["jump"] = max(stats["jump"], max(d)); assert max(d) <= 6 * gap[i] and min(d) <= 2 * gap[i], f"partner jumped by {d} pixels at {a}"
             # (2 pixels of this may come from looking halfway through a scroll update)
-            seen[i] = now; behind[i] = behind[i] + 1 if a != b else 0
+            seen[i] = now; gap[i] = 1; behind[i] = behind[i] + 1 if a != b else 0
             stats["lag"] = max(stats["lag"], abs(a[0] - b[0]) + abs(a[1] - b[1]))
             assert stats["lag"] <= 2, f"partner shown at {a}, but is at {b}"
     g.watch.append(track)
@@ -505,16 +750,16 @@ def see_each_other(seed):
     tracking[0] = False
     g.do(g.choose(0, CHARMANDER), g.choose(1, SQUIRTLE)); g.do(g.leave(0)); settle()
     g.do(b=g.leave(1)); settle(); g.shot("partner-field")
-    tracking[0] = True; box = (3, 10, 16, 15)
-    g.do(g.path(0, (9, 12)), g.path(1, (11, 12))); settle()
+    tracking[0] = True; box = (4, 14, 27, 15)
+    g.do(g.travel(0, 15, 14), g.travel(1, 17, 14)); settle()
     for _ in range(5): g.do(wander(0, 12, box), wander(1, 12, box)); settle()
-    if seed == 0: g.do(g.path(0, (8, 12)), g.path(1, (11, 12))); g.frames(40); g.bots = [g.path(0, (8, 14)), g.path(1, (7, 12))]; g.frames(36); g.shot("partner-walking"); g.do(*g.bots); settle()
+    if seed == 0: g.do(g.path(0, (14, 14)), g.path(1, (17, 14))); g.frames(40); g.bots = [g.path(0, (14, 16)), g.path(1, (13, 14))]; g.frames(36); g.shot("partner-walking"); g.do(*g.bots); settle()
     # talk to the partner
     tracking[0] = False
-    g.do(g.path(0, (8, 12)), g.path(1, (9, 12))); g.do(g.path(0, (7, 12), (8, 12))); g.do(g.tap(0, "a", 4, 60)); assert g.r(0, "hWY") == 0, "can't talk to the partner"
-    g.shot("partner-talk"); g.do(b=g.path(1, (15, 12), (15, 15))); g.do(a=g.mash(0, lambda: g.r(0, "hWY") == 0x90, "b")); settle()
+    g.do(g.path(0, (14, 14)), g.path(1, (15, 14))); g.do(g.path(0, (13, 14), (14, 14))); g.do(g.tap(0, "a", 4, 60)); assert g.r(0, "hWY") == 0, "can't talk to the partner"
+    g.shot("partner-talk"); g.do(b=g.path(1, (21, 14), (21, 17))); g.do(a=g.mash(0, lambda: g.r(0, "hWY") == 0x90, "b")); settle()
     # unplugging hides the partner, and they come back
-    g.do(b=g.path(1, (11, 15), (11, 12))); g.cable(False); g.frames(200); assert not shown(0) and not shown(1), "a disconnected partner is still shown"
+    g.do(b=g.path(1, (17, 17), (17, 14))); g.cable(False); g.frames(200); assert not shown(0) and not shown(1), "a disconnected partner is still shown"
     g.cable(True); g.until(g.linked, 1500, "link"); settle(); assert shown(0) and shown(1)
     # one goes back in, then the other
     g.do(b=g.enter(1)); settle(); g.do(a=g.enter(0)); settle(); assert shown(0) and shown(1)
@@ -531,19 +776,22 @@ def switched_on_together():
     g.until(lambda: g.bots == [None, None] and g.door(0, "lobby") and g.door(1, "lobby"), 5000, "lobby doors")
     return f"lobby open after {seconds(g.t)}"
 
-TESTS = {f.__name__: (f, ()) for f in (playthrough_dmg, playthrough_color, name_selection,
-                                       lobby_waits_for_partner, starter_already_taken, mismatched_saves, field, switched_on_together, news_arrives_mid_battle,
-                                       cable_pulled_mid_battle, blackout, save_and_continue)}
+TESTS = {f.__name__: (f, ()) for f in (field, pokemon_center, trade_desk_alone, save_and_continue, gate, news_arrives_mid_battle, cable_pulled_mid_battle,
+                                       name_selection, lobby_waits_for_partner, starter_already_taken, mismatched_saves, switched_on_together)}
+TESTS |= {f"playthrough_{s}": (playthrough_pair, (s,)) for s in range(6)}
+TESTS |= {f"blackout_{s}": (blackout, (s,)) for s in range(3)}
+TESTS |= {f"trade_unplugged_{s}": (trade_unplugged, (s,)) for s in range(3)}
+TESTS |= {f"every_gym_{s}": (every_gym, (s,)) for s in range(3)}
 TESTS |= {f"find_each_other_{s}": (find_each_other, (s,)) for s in range(6)}
 TESTS |= {f"lost_interrupts_{s}": (lost_interrupts, (s,)) for s in range(4)}
 TESTS |= {f"cable_glitch_{s}": (cable_glitch, (s,)) for s in range(4)}
 TESTS |= {f"both_grab_the_same_{s}": (both_grab_the_same, (s,)) for s in range(4)}
 TESTS |= {f"grab_then_unplug_{s}": (grab_then_unplug, (s,)) for s in range(4)}
-TESTS |= {f"see_each_other_{s}": (see_each_other, (s,)) for s in range(6)}
+TESTS |= {f"see_each_other_{s}": (see_each_other, (s,)) for s in range(12)}
 TESTS |= {f"noisy_cable_{s}": (noisy_cable, (s,)) for s in range(2)}
 
 def run(name):
-    t = time.time(); f, a = TESTS[name]
+    t = time.time(); f, a = TESTS[name]; os.environ["RIG_TEST"] = name
     try: return name, True, f(*a), time.time() - t
     except Exception as e:
         return name, False, " < ".join([str(e) or type(e).__name__] + [f"{x.name}:{x.lineno}" for x in traceback.extract_tb(e.__traceback__)[::-1][:4]]), time.time() - t

@@ -83,7 +83,7 @@ static int button(SDL_Scancode k)
         default: return -1;
     }
 }
-static void open_player(int i, const char *rom, const char *boot, const char *save)
+static void open_player(int i, const char *rom, const char *boot, const char *save, const char *snapshot)
 {
     player_t *p = &players[i];
     bool color = strstr(boot, "cgb") != NULL;
@@ -112,7 +112,8 @@ static void open_player(int i, const char *rom, const char *boot, const char *sa
     GB_set_serial_transfer_bit_end_callback(p->gb, bit_end);
     if (GB_load_boot_rom(p->gb, boot)) fail("The boot ROM is missing. Run ./setup.sh.");
     if (GB_load_rom(p->gb, rom)) fail("The game ROM is missing. Run ./build.sh.");
-    GB_load_battery(p->gb, save); // no file on the first run
+    if (!snapshot) GB_load_battery(p->gb, save); // no file on the first run
+    else if (GB_load_state(p->gb, snapshot)) fail("The snapshot can't be loaded.");
 }
 static void run_frame(void)
 {
@@ -127,19 +128,20 @@ static void run_frame(void)
 
 int main(int argc, char **argv)
 {
-    if (argc < 5) { fprintf(stderr, "usage: play ROM BOOT_ROM SAVE1 SAVE2 [frames to run, for testing]\n"); return 1; }
+    if (argc < 5) { fprintf(stderr, "usage: play ROM BOOT_ROM SAVE1 SAVE2 [frames to run, for testing, or -1 [SNAPSHOT1 SNAPSHOT2]]\n"); return 1; }
     long limit = argc > 5 ? atol(argv[5]) : -1;
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) fail(SDL_GetError());
     SDL_AudioSpec want = {.freq = RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 1024};
     audio = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0); // carry on silently without a sound device
     if (audio) SDL_PauseAudioDevice(audio, 0);
-    for (int i = 1; i >= 0; i--) open_player(i, argv[1], argv[2], argv[3 + i]);
+    for (int i = 1; i >= 0; i--) open_player(i, argv[1], argv[2], argv[3 + i], argc > 7 ? argv[6 + i] : NULL);
     SDL_RaiseWindow(players[0].win);
     set_titles();
     // Nor are they switched on at the same instant. The link takes random turns to decide which
     // one leads, which can't work if both make identical choices.
-    for (double t = 0; t < 7.3 * FRAME;) t += GB_run(players[0].gb);
+    // Snapshots are already linked.
+    if (argc <= 7) for (double t = 0; t < 7.3 * FRAME;) t += GB_run(players[0].gb);
 
     double next = SDL_GetPerformanceCounter(), step = SDL_GetPerformanceFrequency() * (double)FRAME / 8388608;
     bool quit = false;

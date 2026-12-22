@@ -1,13 +1,13 @@
 diff --git a/constants/coop_constants.asm b/constants/coop_constants.asm
 new file mode 100644
-index 0000000..e1b7fb3
+index 0000000..7f6dbf2
 --- /dev/null
 +++ b/constants/coop_constants.asm
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,73 @@
 +; co-op link (see engine/coop/coop_link.asm)
 +DEF COOP_SYNC1             EQU $A5
 +DEF COOP_SYNC2             EQU $3C
-+DEF COOP_VERSION           EQU $30 ; change this whenever the packet format changes
++DEF COOP_VERSION           EQU $40 ; change this whenever the packet format changes
 +DEF COOP_VERSION_MASK      EQU $f0
 +DEF COOP_ALIVE_FRAMES      EQU 90  ; link counts as down after this long without a packet
 +DEF COOP_ROLE_MIN_FRAMES   EQU 20
@@ -25,11 +25,18 @@ index 0000000..e1b7fb3
 +
 +; "place" bytes: where each player stands
 +; byte 1: bits 0-4 X, bits 5-6 facing direction
-+; byte 2: bits 0-4 Y, bits 5-6 map, one of these:
++; byte 2: bits 0-4 Y, bits 5-7 map, one of these:
 +	const_def
 +	const COOP_MAP_NONE     ; 0, anywhere that doesn't show the partner
 +	const COOP_MAP_FIELD    ; 1
-+	const COOP_MAP_BUILDING ; 2
++; REDS_HOUSE_1F to VIRIDIAN_POKECENTER must stay in the order of the map constants
++	const COOP_MAP_GRASS_GYM ; 2
++	const COOP_MAP_BUILDING ; 3
++	const COOP_MAP_FIRE_GYM ; 4
++	const COOP_MAP_WATER_GYM ; 5
++	const COOP_MAP_CENTER   ; 6
++	const COOP_MAP_AREA_2   ; 7
++DEF NUM_COOP_MAPS EQU const_value
 +DEF COOP_PLACE_COORD       EQU %00011111
 +
 +; object number of the partner, in every map that shows them
@@ -40,50 +47,97 @@ index 0000000..e1b7fb3
 +	const COOP_STARTER_SQUIRTLE   ; 2
 +	const COOP_STARTER_BULBASAUR  ; 3
 +
-+; bits of wCoopMyFlags, wCoopPartnerLive and wCoopPartnerFlags
++; the gyms, in the order of the starters that are strong against them
 +	const_def
-+	const BIT_COOP_BEAT_TRAINER_1 ; 0
-+	const BIT_COOP_BEAT_TRAINER_2 ; 1
-+; wCoopDoorsShown uses the bits above for the gym's doors, and also these
-+	const BIT_COOP_LOBBY_DOOR     ; 2
-+	const BIT_COOP_STARTER_DOOR   ; 3
++	const COOP_GYM_GRASS ; 0
++	const COOP_GYM_FIRE  ; 1
++	const COOP_GYM_WATER ; 2
++DEF NUM_COOP_GYMS EQU const_value
++DEF COOP_GYMS_NEEDED EQU 2 ; between both players, to reach the next area
++
++; bits of wCoopMyFlags, wCoopPartnerLive and wCoopPartnerFlags:
++; bits 0-2: beat the apprentice of each gym, which opens the partner's door there
++; bits 3-5: beat the leader of each gym
++DEF COOP_LEADERS_SHIFT   EQU 3
++DEF COOP_LEADER_FLAGS    EQU %00111000
++DEF COOP_PROGRESS_FLAGS  EQU %00111111
++DEF BIT_COOP_TRADE_READY EQU 6 ; waiting at the trade desk; not remembered
++
++; bits of wCoopDoorsShown
++DEF BIT_COOP_GYM_DOOR     EQU 0
++DEF BIT_COOP_LOBBY_DOOR   EQU 2
++DEF BIT_COOP_STARTER_DOOR EQU 3
++
++; wCoopNews: 0-5 are the partner's progress bits above
++DEF COOP_NEWS_GATE_OPEN EQU 6
++
++; bits of each gym's event flags
++DEF BIT_COOP_BEAT_APPRENTICE EQU 2 ; must be the apprentice's object number
++DEF BIT_COOP_BEAT_LEADER     EQU 3 ; must be the leader's object number
++DEF BIT_COOP_GOT_REWARD      EQU 4
++
++DEF COOP_MON_LEVEL EQU 15 ; of starters and rewards
 diff --git a/constants/event_constants.asm b/constants/event_constants.asm
-index 7f4213f..ad8cab1 100644
+index 7f4213f..996c4a7 100644
 --- a/constants/event_constants.asm
 +++ b/constants/event_constants.asm
-@@ -772,6 +772,12 @@ DEF INDIGO_PLATEAU_EVENTS_END EQU const_value - 1
+@@ -772,6 +772,23 @@ DEF INDIGO_PLATEAU_EVENTS_END EQU const_value - 1
  	const_skip 8
  	const EVENT_BEAT_ARTICUNO
  
-+; Co-op arena events
++; Co-op gym events: one byte per gym, see BIT_COOP_BEAT_APPRENTICE
++	const_next $9E8
++	const_skip 2
++	const EVENT_BEAT_GRASS_APPRENTICE
++	const EVENT_BEAT_GRASS_LEADER
++	const EVENT_GOT_GRASS_REWARD
++	const_next $9F0
++	const_skip 2
++	const EVENT_BEAT_FIRE_APPRENTICE
++	const EVENT_BEAT_FIRE_LEADER
++	const EVENT_GOT_FIRE_REWARD
 +	const_next $9F8
-+	const_skip
-+	const EVENT_BEAT_COOP_TRAINER_1
-+	const EVENT_BEAT_COOP_TRAINER_2
++	const_skip 2
++	const EVENT_BEAT_WATER_APPRENTICE
++	const EVENT_BEAT_WATER_LEADER
++	const EVENT_GOT_WATER_REWARD
 +
  ; End of events
  	const_next $A00
  DEF NUM_EVENTS EQU const_value
 diff --git a/constants/map_constants.asm b/constants/map_constants.asm
-index fe0bd9f..dbeeb72 100644
+index fe0bd9f..e40ccc7 100644
 --- a/constants/map_constants.asm
 +++ b/constants/map_constants.asm
-@@ -66,8 +66,8 @@ DEF FIRST_ROUTE_MAP EQU const_value
+@@ -23,7 +23,7 @@ ENDM
+ ; Each map also has associated data in maps.asm.
+ ; Order: towns/cities, then routes, then indoor/dungeon maps
+ 	const_def
+-	map_const PALLET_TOWN,                   10,  9 ; $00
++	map_const PALLET_TOWN,                   16, 13 ; $00
+ 	map_const VIRIDIAN_CITY,                 20, 18 ; $01
+ 	map_const PEWTER_CITY,                   20, 18 ; $02
+ 	map_const CERULEAN_CITY,                 20, 18 ; $03
+@@ -66,10 +66,10 @@ DEF FIRST_ROUTE_MAP EQU const_value
  	map_const ROUTE_25,                      30,  9 ; $24
  
  DEF FIRST_INDOOR_MAP EQU const_value
 -	map_const REDS_HOUSE_1F,                  4,  4 ; $25
 -	map_const REDS_HOUSE_2F,                  4,  4 ; $26
-+	map_const REDS_HOUSE_1F,                  5, 10 ; $25
+-	map_const BLUES_HOUSE,                    4,  4 ; $27
+-	map_const OAKS_LAB,                       5,  6 ; $28
++	map_const REDS_HOUSE_1F,                  5, 8 ; $25
 +	map_const REDS_HOUSE_2F,                  5,  7 ; $26
- 	map_const BLUES_HOUSE,                    4,  4 ; $27
- 	map_const OAKS_LAB,                       5,  6 ; $28
++	map_const BLUES_HOUSE,                    5, 8 ; $27
++	map_const OAKS_LAB,                       5, 8 ; $28
  	end_indoor_group PALLET_TOWN
+ 
+ 	map_const VIRIDIAN_POKECENTER,            7,  4 ; $29
 diff --git a/data/events/hidden_events.asm b/data/events/hidden_events.asm
-index 89c7492..6fc9227 100644
+index 89c7492..3c303e1 100644
 --- a/data/events/hidden_events.asm
 +++ b/data/events/hidden_events.asm
-@@ -134,8 +134,6 @@ DEF ANY_FACING EQU $d0
+@@ -134,21 +134,12 @@ DEF ANY_FACING EQU $d0
  	db -1 ; end
  
  	hidden_events_for REDS_HOUSE_2F
@@ -92,6 +146,44 @@ index 89c7492..6fc9227 100644
  	db -1 ; end
  
  	hidden_events_for BLUES_HOUSE
+-	hidden_event  0,  1, PrintBookcaseText, SPRITE_FACING_UP
+-	hidden_event  1,  1, PrintBookcaseText, SPRITE_FACING_UP
+-	hidden_event  7,  1, PrintBookcaseText, SPRITE_FACING_UP
+ 	db -1 ; end
+ 
+ 	hidden_events_for OAKS_LAB
+-	hidden_event  4,  0, DisplayOakLabLeftPoster, SPRITE_FACING_UP
+-	hidden_event  5,  0, DisplayOakLabRightPoster, SPRITE_FACING_UP
+-	hidden_event  0,  1, DisplayOakLabEmailText, SPRITE_FACING_UP
+-	hidden_event  1,  1, DisplayOakLabEmailText, SPRITE_FACING_UP
+ 	db -1 ; end
+ 
+ 	hidden_events_for VIRIDIAN_POKECENTER
+diff --git a/data/maps/headers/BluesHouse.asm b/data/maps/headers/BluesHouse.asm
+index 11b92e5..cd99729 100644
+--- a/data/maps/headers/BluesHouse.asm
++++ b/data/maps/headers/BluesHouse.asm
+@@ -1,2 +1,2 @@
+-	map_header BluesHouse, BLUES_HOUSE, HOUSE
++	map_header BluesHouse, BLUES_HOUSE, GYM
+ 	end_map_header
+diff --git a/data/maps/headers/CinnabarIsland.asm b/data/maps/headers/CinnabarIsland.asm
+index b535998..e2420c4 100644
+--- a/data/maps/headers/CinnabarIsland.asm
++++ b/data/maps/headers/CinnabarIsland.asm
+@@ -1,4 +1,2 @@
+ 	map_header CinnabarIsland, CINNABAR_ISLAND, OVERWORLD
+-	connection north, Route21, ROUTE_21, 0
+-	connection east, Route20, ROUTE_20, 0
+ 	end_map_header
+diff --git a/data/maps/headers/OaksLab.asm b/data/maps/headers/OaksLab.asm
+index ada2e34..2764ea8 100644
+--- a/data/maps/headers/OaksLab.asm
++++ b/data/maps/headers/OaksLab.asm
+@@ -1,2 +1,2 @@
+-	map_header OaksLab, OAKS_LAB, DOJO
++	map_header OaksLab, OAKS_LAB, GYM
+ 	end_map_header
 diff --git a/data/maps/headers/PalletTown.asm b/data/maps/headers/PalletTown.asm
 index fa6049c..993a5c5 100644
 --- a/data/maps/headers/PalletTown.asm
@@ -117,17 +209,143 @@ index 898fb01..7bfee9c 100644
 -	map_header RedsHouse2F, REDS_HOUSE_2F, REDS_HOUSE_2
 +	map_header RedsHouse2F, REDS_HOUSE_2F, GYM
  	end_map_header
+diff --git a/data/maps/objects/BluesHouse.asm b/data/maps/objects/BluesHouse.asm
+index d356506..ecd098d 100644
+--- a/data/maps/objects/BluesHouse.asm
++++ b/data/maps/objects/BluesHouse.asm
+@@ -1,20 +1,21 @@
++; The Fire gym. See engine/coop/gym_scripts.asm.
+ 	object_const_def
+-	const_export BLUESHOUSE_DAISY1
+-	const_export BLUESHOUSE_DAISY2
+-	const_export BLUESHOUSE_TOWN_MAP
++	const_export COOPFIREGYM_PARTNER
++	const_export COOPFIREGYM_APPRENTICE
++	const_export COOPFIREGYM_LEADER
+ 
+ BluesHouse_Object:
+-	db $a ; border block
++	db $3 ; border block
+ 
+ 	def_warp_events
+-	warp_event  2,  7, LAST_MAP, 2
+-	warp_event  3,  7, LAST_MAP, 2
++	warp_event  4, 15, PALLET_TOWN, 3
++	warp_event  5, 15, PALLET_TOWN, 3
+ 
+ 	def_bg_events
+ 
+ 	def_object_events
+-	object_event  2,  3, SPRITE_DAISY, STAY, RIGHT, TEXT_BLUESHOUSE_DAISY_SITTING
+-	object_event  6,  4, SPRITE_DAISY, WALK, UP_DOWN, TEXT_BLUESHOUSE_DAISY_WALKING, 0
+-	object_event  3,  3, SPRITE_POKEDEX, STAY, NONE, TEXT_BLUESHOUSE_TOWN_MAP, 0
++	object_event  4, 14, SPRITE_BLUE, STAY, DOWN, TEXT_COOPFIREGYM_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event  7, 11, SPRITE_SUPER_NERD, STAY, LEFT, TEXT_COOPFIREGYM_APPRENTICE, OPP_SUPER_NERD, 13
++	object_event  4,  2, SPRITE_MIDDLE_AGED_MAN, STAY, DOWN, TEXT_COOPFIREGYM_LEADER, OPP_BLAINE, 2
+ 
+ 	def_warps_to BLUES_HOUSE
+diff --git a/data/maps/objects/CinnabarIsland.asm b/data/maps/objects/CinnabarIsland.asm
+index 739d5d7..7e0c0fd 100644
+--- a/data/maps/objects/CinnabarIsland.asm
++++ b/data/maps/objects/CinnabarIsland.asm
+@@ -1,26 +1,17 @@
++; The second area, which is empty so far. It replaces Cinnabar Island.
+ 	object_const_def
+-	const_export CINNABARISLAND_GIRL
+-	const_export CINNABARISLAND_GAMBLER
++	const_export COOPAREA2_PARTNER
+ 
+ CinnabarIsland_Object:
+-	db $43 ; border block
++	db $f ; border block
+ 
+ 	def_warp_events
+-	warp_event  6,  3, POKEMON_MANSION_1F, 2
+-	warp_event 18,  3, CINNABAR_GYM, 1
+-	warp_event  6,  9, CINNABAR_LAB, 1
+-	warp_event 11, 11, CINNABAR_POKECENTER, 1
+-	warp_event 15, 11, CINNABAR_MART, 1
++	warp_event  9,  5, VIRIDIAN_POKECENTER, 3
+ 
+ 	def_bg_events
+-	bg_event  9,  5, TEXT_CINNABARISLAND_SIGN
+-	bg_event 16, 11, TEXT_CINNABARISLAND_MART_SIGN
+-	bg_event 12, 11, TEXT_CINNABARISLAND_POKECENTER_SIGN
+-	bg_event  9, 11, TEXT_CINNABARISLAND_POKEMONLAB_SIGN
+-	bg_event 13,  3, TEXT_CINNABARISLAND_GYM_SIGN
++	bg_event  7,  5, TEXT_COOPAREA2_SIGN
+ 
+ 	def_object_events
+-	object_event 12,  5, SPRITE_GIRL, WALK, LEFT_RIGHT, TEXT_CINNABARISLAND_GIRL
+-	object_event 14,  6, SPRITE_GAMBLER, STAY, NONE, TEXT_CINNABARISLAND_GAMBLER
++	object_event  9,  6, SPRITE_BLUE, STAY, DOWN, TEXT_COOPAREA2_PARTNER ; must be COOP_PARTNER_SPRITE
+ 
+ 	def_warps_to CINNABAR_ISLAND
+diff --git a/data/maps/objects/OaksLab.asm b/data/maps/objects/OaksLab.asm
+index 4a58aa5..3c644bd 100644
+--- a/data/maps/objects/OaksLab.asm
++++ b/data/maps/objects/OaksLab.asm
+@@ -1,36 +1,21 @@
++; The Water gym. See engine/coop/gym_scripts.asm.
+ 	object_const_def
+-	const_export OAKSLAB_RIVAL
+-	const_export OAKSLAB_CHARMANDER_POKE_BALL
+-	const_export OAKSLAB_SQUIRTLE_POKE_BALL
+-	const_export OAKSLAB_BULBASAUR_POKE_BALL
+-	const_export OAKSLAB_OAK1
+-	const_export OAKSLAB_POKEDEX1
+-	const_export OAKSLAB_POKEDEX2
+-	const_export OAKSLAB_OAK2
+-	const_export OAKSLAB_GIRL
+-	const_export OAKSLAB_SCIENTIST1
+-	const_export OAKSLAB_SCIENTIST2
++	const_export COOPWATERGYM_PARTNER
++	const_export COOPWATERGYM_APPRENTICE
++	const_export COOPWATERGYM_LEADER
+ 
+ OaksLab_Object:
+ 	db $3 ; border block
+ 
+ 	def_warp_events
+-	warp_event  4, 11, LAST_MAP, 3
+-	warp_event  5, 11, LAST_MAP, 3
++	warp_event  4, 15, PALLET_TOWN, 4
++	warp_event  5, 15, PALLET_TOWN, 4
+ 
+ 	def_bg_events
+ 
+ 	def_object_events
+-	object_event  4,  3, SPRITE_BLUE, STAY, NONE, TEXT_OAKSLAB_RIVAL, OPP_RIVAL1, 1
+-	object_event  6,  3, SPRITE_POKE_BALL, STAY, NONE, TEXT_OAKSLAB_CHARMANDER_POKE_BALL
+-	object_event  7,  3, SPRITE_POKE_BALL, STAY, NONE, TEXT_OAKSLAB_SQUIRTLE_POKE_BALL
+-	object_event  8,  3, SPRITE_POKE_BALL, STAY, NONE, TEXT_OAKSLAB_BULBASAUR_POKE_BALL
+-	object_event  5,  2, SPRITE_OAK, STAY, DOWN, TEXT_OAKSLAB_OAK1
+-	object_event  2,  1, SPRITE_POKEDEX, STAY, NONE, TEXT_OAKSLAB_POKEDEX1
+-	object_event  3,  1, SPRITE_POKEDEX, STAY, NONE, TEXT_OAKSLAB_POKEDEX2
+-	object_event  5, 10, SPRITE_OAK, STAY, UP, TEXT_OAKSLAB_OAK2
+-	object_event  1,  9, SPRITE_GIRL, WALK, UP_DOWN, TEXT_OAKSLAB_GIRL
+-	object_event  2, 10, SPRITE_SCIENTIST, STAY, NONE, TEXT_OAKSLAB_SCIENTIST1
+-	object_event  8, 10, SPRITE_SCIENTIST, STAY, NONE, TEXT_OAKSLAB_SCIENTIST2
++	object_event  4, 14, SPRITE_BLUE, STAY, DOWN, TEXT_COOPWATERGYM_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event  7, 11, SPRITE_SWIMMER, STAY, LEFT, TEXT_COOPWATERGYM_APPRENTICE, OPP_SWIMMER, 16
++	object_event  4,  2, SPRITE_BRUNETTE_GIRL, STAY, DOWN, TEXT_COOPWATERGYM_LEADER, OPP_MISTY, 2
+ 
+ 	def_warps_to OAKS_LAB
 diff --git a/data/maps/objects/PalletTown.asm b/data/maps/objects/PalletTown.asm
-index 91516b6..c5f64fa 100644
+index 91516b6..981c50e 100644
 --- a/data/maps/objects/PalletTown.asm
 +++ b/data/maps/objects/PalletTown.asm
-@@ -1,25 +1,17 @@
-+; The field outside the starter building. It replaces Pallet Town.
+@@ -1,25 +1,29 @@
++; The first area: three gyms, the starter building, and the Pokémon CENTER that leads
++; to the next area. It replaces Pallet Town.
  	object_const_def
 -	const_export PALLETTOWN_OAK
 -	const_export PALLETTOWN_GIRL
 -	const_export PALLETTOWN_FISHER
-+	const_export PALLETTOWN_OAK ; really the partner, but other maps' scripts use this name
++	const_export COOPFIELD_PARTNER
++	const_export COOPFIELD_GUARD
++
++DEF COOPFIELD_GUARD_X EQU 15
  
  PalletTown_Object:
 -	db $b ; border block
@@ -137,34 +355,41 @@ index 91516b6..c5f64fa 100644
 -	warp_event  5,  5, REDS_HOUSE_1F, 1
 -	warp_event 13,  5, BLUES_HOUSE, 1
 -	warp_event 12, 11, OAKS_LAB, 2
-+	warp_event  9,  9, REDS_HOUSE_2F, 1
++	warp_event 15, 21, REDS_HOUSE_2F, 1
++	warp_event  8, 13, REDS_HOUSE_1F, 1
++	warp_event 18, 13, BLUES_HOUSE, 1
++	warp_event 28, 13, OAKS_LAB, 1
++	warp_event 15,  5, VIRIDIAN_POKECENTER, 1
  
  	def_bg_events
 -	bg_event 13, 13, TEXT_PALLETTOWN_OAKSLAB_SIGN
 -	bg_event  7,  9, TEXT_PALLETTOWN_SIGN
 -	bg_event  3,  5, TEXT_PALLETTOWN_PLAYERSHOUSE_SIGN
 -	bg_event 11,  5, TEXT_PALLETTOWN_RIVALSHOUSE_SIGN
-+	bg_event  7,  9, TEXT_COOPFIELD_SIGN
++	bg_event 13, 21, TEXT_COOPFIELD_SIGN
++	bg_event  3, 13, TEXT_COOPFIELD_GRASS_GYM_SIGN
++	bg_event 13, 13, TEXT_COOPFIELD_FIRE_GYM_SIGN
++	bg_event 23, 13, TEXT_COOPFIELD_WATER_GYM_SIGN
  
  	def_object_events
 -	object_event  8,  5, SPRITE_OAK, STAY, NONE, TEXT_PALLETTOWN_OAK
 -	object_event  3,  8, SPRITE_GIRL, WALK, ANY_DIR, TEXT_PALLETTOWN_GIRL
 -	object_event 11, 14, SPRITE_FISHER, WALK, ANY_DIR, TEXT_PALLETTOWN_FISHER
-+	object_event  9, 10, SPRITE_BLUE, STAY, DOWN, TEXT_COOPFIELD_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event 15, 22, SPRITE_BLUE, STAY, DOWN, TEXT_COOPFIELD_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event COOPFIELD_GUARD_X, 6, SPRITE_COOLTRAINER_M, STAY, DOWN, TEXT_COOPFIELD_GUARD
  
  	def_warps_to PALLET_TOWN
 diff --git a/data/maps/objects/RedsHouse1F.asm b/data/maps/objects/RedsHouse1F.asm
-index bfb294b..85e791a 100644
+index bfb294b..7e43e32 100644
 --- a/data/maps/objects/RedsHouse1F.asm
 +++ b/data/maps/objects/RedsHouse1F.asm
-@@ -1,18 +1,22 @@
-+; The co-op gym. It replaces the ground floor of Red's house.
-+; Nothing leads here yet: to use it, point a warp at REDS_HOUSE_1F, 1.
+@@ -1,18 +1,21 @@
++; The Grass gym. See engine/coop/gym_scripts.asm.
  	object_const_def
 -	const_export REDSHOUSE1F_MOM
-+	const_export COOPARENA_TRAINER_1
-+	const_export COOPARENA_TRAINER_2
-+	const_export COOPARENA_GOAL
++	const_export COOPGRASSGYM_PARTNER
++	const_export COOPGRASSGYM_APPRENTICE
++	const_export COOPGRASSGYM_LEADER
  
  RedsHouse1F_Object:
 -	db $a ; border block
@@ -174,21 +399,21 @@ index bfb294b..85e791a 100644
 -	warp_event  2,  7, LAST_MAP, 1
 -	warp_event  3,  7, LAST_MAP, 1
 -	warp_event  7,  1, REDS_HOUSE_2F, 1
-+	warp_event  4, 19, LAST_MAP, 1
-+	warp_event  5, 19, LAST_MAP, 1
++	warp_event  4, 15, PALLET_TOWN, 2
++	warp_event  5, 15, PALLET_TOWN, 2
  
  	def_bg_events
 -	bg_event  3,  1, TEXT_REDSHOUSE1F_TV
  
  	def_object_events
 -	object_event  5,  4, SPRITE_MOM, STAY, LEFT, TEXT_REDSHOUSE1F_MOM
-+	object_event  4, 13, SPRITE_YOUNGSTER, STAY, DOWN, TEXT_COOPARENA_TRAINER_1, OPP_BUG_CATCHER, 1
-+	object_event  4,  7, SPRITE_COOLTRAINER_F, STAY, DOWN, TEXT_COOPARENA_TRAINER_2, OPP_LASS, 5
-+	object_event  4,  2, SPRITE_GIRL, STAY, DOWN, TEXT_COOPARENA_GOAL
++	object_event  4, 14, SPRITE_BLUE, STAY, DOWN, TEXT_COOPGRASSGYM_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event  7, 11, SPRITE_COOLTRAINER_F, STAY, LEFT, TEXT_COOPGRASSGYM_APPRENTICE, OPP_LASS, 19
++	object_event  4,  2, SPRITE_SILPH_WORKER_F, STAY, DOWN, TEXT_COOPGRASSGYM_LEADER, OPP_ERIKA, 2
  
  	def_warps_to REDS_HOUSE_1F
 diff --git a/data/maps/objects/RedsHouse2F.asm b/data/maps/objects/RedsHouse2F.asm
-index 4a193d3..17a04d7 100644
+index 4a193d3..e4a598a 100644
 --- a/data/maps/objects/RedsHouse2F.asm
 +++ b/data/maps/objects/RedsHouse2F.asm
 @@ -1,11 +1,29 @@
@@ -209,8 +434,8 @@ index 4a193d3..17a04d7 100644
  
  	def_warp_events
 -	warp_event  7,  1, REDS_HOUSE_1F, 3
-+	warp_event  4, 13, LAST_MAP, 1
-+	warp_event  5, 13, LAST_MAP, 1
++	warp_event  4, 13, PALLET_TOWN, 1
++	warp_event  5, 13, PALLET_TOWN, 1
  
  	def_bg_events
  
@@ -223,26 +448,70 @@ index 4a193d3..17a04d7 100644
 +	object_event  8, COOPSTART_BALL_Y, SPRITE_POKE_BALL, STAY, NONE, TEXT_COOPSTART_BALL_3
  
  	def_warps_to REDS_HOUSE_2F
+diff --git a/data/maps/objects/ViridianPokecenter.asm b/data/maps/objects/ViridianPokecenter.asm
+index 44eb2ec..9408dd1 100644
+--- a/data/maps/objects/ViridianPokecenter.asm
++++ b/data/maps/objects/ViridianPokecenter.asm
+@@ -1,22 +1,25 @@
++; The Pokémon Center between the first two areas.
+ 	object_const_def
+-	const_export VIRIDIANPOKECENTER_NURSE
+-	const_export VIRIDIANPOKECENTER_GENTLEMAN
+-	const_export VIRIDIANPOKECENTER_COOLTRAINER_M
+-	const_export VIRIDIANPOKECENTER_LINK_RECEPTIONIST
++	const_export COOPCENTER_PARTNER
++	const_export COOPCENTER_NURSE ; must be object 2, see engine/events/pokecenter.asm
++	const_export COOPCENTER_TRADE_DESK
++	const_export COOPCENTER_GENTLEMAN
+ 
+ ViridianPokecenter_Object:
+ 	db $0 ; border block
+ 
+ 	def_warp_events
+-	warp_event  3,  7, LAST_MAP, 1
+-	warp_event  4,  7, LAST_MAP, 1
++	warp_event  3,  7, PALLET_TOWN, 5
++	warp_event  4,  7, PALLET_TOWN, 5
++	warp_event  9,  7, CINNABAR_ISLAND, 1
++	warp_event 10,  7, CINNABAR_ISLAND, 1
+ 
+ 	def_bg_events
+ 
+ 	def_object_events
+-	object_event  3,  1, SPRITE_NURSE, STAY, DOWN, TEXT_VIRIDIANPOKECENTER_NURSE
+-	object_event 10,  5, SPRITE_GENTLEMAN, WALK, UP_DOWN, TEXT_VIRIDIANPOKECENTER_GENTLEMAN
+-	object_event  4,  3, SPRITE_COOLTRAINER_M, STAY, NONE, TEXT_VIRIDIANPOKECENTER_COOLTRAINER_M
+-	object_event 11,  2, SPRITE_LINK_RECEPTIONIST, STAY, DOWN, TEXT_VIRIDIANPOKECENTER_LINK_RECEPTIONIST
++	object_event  3,  6, SPRITE_BLUE, STAY, DOWN, TEXT_COOPCENTER_PARTNER ; must be COOP_PARTNER_SPRITE
++	object_event  3,  1, SPRITE_NURSE, STAY, DOWN, TEXT_COOPCENTER_NURSE
++	object_event 11,  2, SPRITE_LINK_RECEPTIONIST, STAY, DOWN, TEXT_COOPCENTER_TRADE_DESK
++	object_event  6,  5, SPRITE_GENTLEMAN, STAY, DOWN, TEXT_COOPCENTER_GENTLEMAN
+ 
+ 	def_warps_to VIRIDIAN_POKECENTER
 diff --git a/data/maps/songs.asm b/data/maps/songs.asm
-index bb62b55..b517a4d 100644
+index bb62b55..52d0c1d 100644
 --- a/data/maps/songs.asm
 +++ b/data/maps/songs.asm
-@@ -37,8 +37,8 @@ MapSongBanks::
+@@ -37,10 +37,10 @@ MapSongBanks::
  	db MUSIC_INDIGO_PLATEAU, BANK(Music_IndigoPlateau) ; ROUTE_23
  	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_24
  	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_25
 -	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; REDS_HOUSE_1F
 -	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; REDS_HOUSE_2F
+-	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; BLUES_HOUSE
+-	db MUSIC_OAKS_LAB, BANK(Music_OaksLab) ; OAKS_LAB
 +	db MUSIC_GYM, BANK(Music_Gym) ; REDS_HOUSE_1F
 +	db MUSIC_GYM, BANK(Music_Gym) ; REDS_HOUSE_2F
- 	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; BLUES_HOUSE
- 	db MUSIC_OAKS_LAB, BANK(Music_OaksLab) ; OAKS_LAB
++	db MUSIC_GYM, BANK(Music_Gym) ; BLUES_HOUSE
++	db MUSIC_GYM, BANK(Music_Gym) ; OAKS_LAB
  	db MUSIC_POKECENTER, BANK(Music_Pokecenter) ; VIRIDIAN_POKECENTER
+ 	db MUSIC_POKECENTER, BANK(Music_Pokecenter) ; VIRIDIAN_MART
+ 	db MUSIC_CITIES1, BANK(Music_Cities1) ; VIRIDIAN_SCHOOL_HOUSE
 diff --git a/data/maps/special_warps.asm b/data/maps/special_warps.asm
-index 28cdbf6..4f7bbb5 100644
+index 28cdbf6..d0b7b28 100644
 --- a/data/maps/special_warps.asm
 +++ b/data/maps/special_warps.asm
-@@ -44,8 +44,10 @@ MACRO special_warp_spec
+@@ -44,8 +44,8 @@ MACRO special_warp_spec
  	db \4
  ENDM
  
@@ -250,13 +519,11 @@ index 28cdbf6..4f7bbb5 100644
 -	special_warp_spec REDS_HOUSE_2F, 3, 6, REDS_HOUSE_2
 +NewGameWarp: ; the co-op lobby
 +	special_warp_spec REDS_HOUSE_2F, 4, 3, GYM
-+CoopGymWarp: ; the entrance of the co-op gym
-+	special_warp_spec REDS_HOUSE_1F, 4, 18, GYM
  TradeCenterPlayerWarp:
  	special_warp_spec TRADE_CENTER,  3, 4, CLUB
  TradeCenterFriendWarp:
 diff --git a/data/maps/toggleable_objects.asm b/data/maps/toggleable_objects.asm
-index 90f9e68..df8e55e 100644
+index 90f9e68..6e27043 100644
 --- a/data/maps/toggleable_objects.asm
 +++ b/data/maps/toggleable_objects.asm
 @@ -43,7 +43,7 @@ ToggleableObjectStates:
@@ -264,30 +531,103 @@ index 90f9e68..df8e55e 100644
  
  	toggleable_objects_for PALLET_TOWN
 -	toggle_object_state PALLETTOWN_OAK, OFF
-+	toggle_object_state PALLETTOWN_OAK, ON ; unused
++	toggle_object_state 15, ON ; unused
  
  	toggleable_objects_for VIRIDIAN_CITY
  	toggle_object_state VIRIDIANCITY_OLD_MAN_SLEEPY, ON
+@@ -110,19 +110,19 @@ ToggleableObjectStates:
+ 	toggle_object_state ROUTE25_TM_SEISMIC_TOSS, ON
+ 
+ 	toggleable_objects_for BLUES_HOUSE
+-	toggle_object_state BLUESHOUSE_DAISY1,   ON
+-	toggle_object_state BLUESHOUSE_DAISY2,   OFF
+-	toggle_object_state BLUESHOUSE_TOWN_MAP, ON
++	toggle_object_state 15, ON ; unused
++	toggle_object_state 15, OFF ; unused
++	toggle_object_state 15, ON ; unused
+ 
+ 	toggleable_objects_for OAKS_LAB
+-	toggle_object_state OAKSLAB_RIVAL,                ON
+-	toggle_object_state OAKSLAB_CHARMANDER_POKE_BALL, ON
+-	toggle_object_state OAKSLAB_SQUIRTLE_POKE_BALL,   ON
+-	toggle_object_state OAKSLAB_BULBASAUR_POKE_BALL,  ON
+-	toggle_object_state OAKSLAB_OAK1,                 OFF
+-	toggle_object_state OAKSLAB_POKEDEX1,             ON
+-	toggle_object_state OAKSLAB_POKEDEX2,             ON
+-	toggle_object_state OAKSLAB_OAK2,                 OFF
++	toggle_object_state 15, ON ; unused
++	toggle_object_state 15, ON ; unused
++	toggle_object_state 15, ON ; unused
++	toggle_object_state 15, ON ; unused
++	toggle_object_state 15, OFF ; unused
++	toggle_object_state 15, ON ; unused
++	toggle_object_state 15, ON ; unused
++	toggle_object_state 15, OFF ; unused
+ 
+ 	toggleable_objects_for VIRIDIAN_GYM
+ 	toggle_object_state VIRIDIANGYM_GIOVANNI, ON
 diff --git a/data/trainers/parties.asm b/data/trainers/parties.asm
-index fd5d6a3..b346a53 100644
+index fd5d6a3..e57c62c 100644
 --- a/data/trainers/parties.asm
 +++ b/data/trainers/parties.asm
-@@ -131,6 +131,9 @@ LassData:
+@@ -131,6 +131,8 @@ LassData:
  ; Celadon Gym
  	db 23, BELLSPROUT, WEEPINBELL, 0
  	db 23, ODDISH, GLOOM, 0
-+; Co-op gym, against Squirtle and Bulbasaur
-+	db 11, GROWLITHE, VULPIX, 0
-+	db 11, POLIWAG, GOLDEEN, 0
++; Co-op gyms
++	db 11, ODDISH, BELLSPROUT, 0
  
  SailorData:
  ; SS Anne Stern
+@@ -232,6 +234,8 @@ SuperNerdData:
+ 	db 34, PONYTA, CHARMANDER, VULPIX, GROWLITHE, 0
+ 	db 41, RAPIDASH, 0
+ 	db 37, GROWLITHE, VULPIX, 0
++; Co-op gyms
++	db 11, VULPIX, PONYTA, 0
+ 
+ HikerData:
+ ; Mt. Moon 1F
+@@ -351,6 +355,8 @@ SwimmerData:
+ 	db 37, STARMIE, 0
+ 	db 33, STARYU, WARTORTLE, 0
+ 	db 32, POLIWHIRL, TENTACOOL, SEADRA, 0
++; Co-op gyms
++	db 11, POLIWAG, HORSEA, 0
+ 
+ CueBallData:
+ ; Route 16
+@@ -645,18 +651,24 @@ BrockData:
+ 
+ MistyData:
+ 	db $FF, 18, STARYU, 21, STARMIE, 0
++; Co-op gyms
++	db 14, HORSEA, STARYU, 0
+ 
+ LtSurgeData:
+ 	db $FF, 21, VOLTORB, 18, PIKACHU, 24, RAICHU, 0
+ 
+ ErikaData:
+ 	db $FF, 29, VICTREEBEL, 24, TANGELA, 29, VILEPLUME, 0
++; Co-op gyms
++	db 14, BELLSPROUT, TANGELA, 0
+ 
+ KogaData:
+ 	db $FF, 37, KOFFING, 39, MUK, 37, KOFFING, 43, WEEZING, 0
+ 
+ BlaineData:
+ 	db $FF, 42, GROWLITHE, 40, PONYTA, 42, RAPIDASH, 47, ARCANINE, 0
++; Co-op gyms
++	db 14, GROWLITHE, PONYTA, 0
+ 
+ SabrinaData:
+ 	db $FF, 38, KADABRA, 37, MR_MIME, 38, VENOMOTH, 43, ALAKAZAM, 0
 diff --git a/engine/coop/coop_link.asm b/engine/coop/coop_link.asm
 new file mode 100644
-index 0000000..0785b51
+index 0000000..ce2ab71
 --- /dev/null
 +++ b/engine/coop/coop_link.asm
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,359 @@
 +; Background co-op link.
 +;
 +; Both Game Boys run the same ROM. Each one repeats its complete co-op progress
@@ -302,7 +642,7 @@ index 0000000..0785b51
 +;
 +; Packet: SYNC1, SYNC2, status, flags, picks, place (2 bytes), check
 +;   status = COOP_VERSION | (1 if the sender is in the co-op map/game)
-+;   flags  = trainers the sender has beaten, one bit each
++;   flags  = trainers the sender has beaten, see constants/coop_constants.asm
 +;   picks  = starter claims, see constants/coop_constants.asm
 +;   place  = where the sender stands
 +;   check  = ~(all of the above, XORed)
@@ -314,6 +654,9 @@ index 0000000..0785b51
 +
 +; Called every frame from VBlank, with interrupts disabled.
 +CoopLink_VBlank::
++	ld a, [wCoopSuspended]
++	and a
++	ret nz
 +	ld hl, wCoopAlive
 +	ld a, [hl]
 +	and a
@@ -589,26 +932,505 @@ index 0000000..0785b51
 +; While maps are being switched, wCurMap and the coordinates don't belong together.
 +; CoopUpdatePartnerSprite confirms the map once it is fully loaded.
 +.getMap
-+	ld a, [wCurMap]
-+	ld c, COOP_MAP_FIELD
-+	cp PALLET_TOWN
-+	jr z, .gotMap
-+	ld c, COOP_MAP_BUILDING
-+	cp REDS_HOUSE_2F
-+	jr nz, .noMap
-+.gotMap
++	coop_get_map
++	ld c, a
 +	ld a, [wSprite01StateData2YDisplacement]
 +	cp c
 +	ret z
-+.noMap
 +	xor a ; COOP_MAP_NONE
 +	ret
++
++; Stop using the serial port, so that the original link code can have it.
++; The partner must be doing the same.
++CoopLink_Suspend::
++	di
++	ld a, 1
++	ld [wCoopSuspended], a
++	xor a
++	ldh [rSC], a
++	ld a, [wCoopRole] ; keep the roles
++	and a
++	ld a, USING_EXTERNAL_CLOCK
++	jr z, .gotClock
++	ld a, USING_INTERNAL_CLOCK
++.gotClock
++	ldh [hSerialConnectionStatus], a
++	ei
++; The partner suspends within half a second. Ignore what they send until then.
++	ld c, 60
++	call DelayFrames
++	xor a
++	ldh [hSerialReceiveData], a
++	ldh [hSerialReceivedNewData], a
++	ld [wLinkTimeoutFrames], a
++	ld [wLinkTimeoutFrames + 1], a
++	ldh [rSB], a
++	ld a, SERIAL_NO_DATA_BYTE
++	ldh [hSerialSendData], a
++	ldh a, [hSerialConnectionStatus]
++	cp USING_EXTERNAL_CLOCK
++	ret nz
++	ld a, SC_START | SC_EXTERNAL
++	ldh [rSC], a
++	ret
++
++CoopLink_Resume::
++	di
++	xor a
++	ldh [rSC], a
++	ld [wCoopInFlight], a
++	ld [wCoopAlive], a
++	ld [wCoopRoleTimer], a
++	ld [wCoopPartnerLive], a ; the partner isn't at the trade desk any more
++	ld [wCoopSuspended], a
++	ld a, CONNECTION_NOT_ESTABLISHED
++	ldh [hSerialConnectionStatus], a
++	ei
++	ret
+diff --git a/engine/coop/gym_scripts.asm b/engine/coop/gym_scripts.asm
+new file mode 100644
+index 0000000..fff6820
+--- /dev/null
++++ b/engine/coop/gym_scripts.asm
+@@ -0,0 +1,142 @@
++; The three gyms work the same way. Each player has their own copy of each gym:
++; beating the apprentice opens the door to the leader for the *partner*. The leader
++; gives a Pokémon of the gym's type, which helps against another gym's apprentice.
++
++DEF TEXT_COOPGYM_REWARD EQU 4
++DEF TEXT_COOPGYM_NEWS   EQU 5
++
++; a = COOP_GYM_*, hl = trainer headers
++CoopGymScript:
++	ld [wCoopGym], a
++	push hl
++	call CoopMapScript
++	call .updateDoor
++	pop hl
++	ld de, .ScriptPointers
++	ld a, [wRedsHouse2FCurScript] ; no other co-op map uses this
++	call ExecuteCurMapScriptInTable
++	ld [wRedsHouse2FCurScript], a
++	call .isIdle
++	ret nz
++	xor a
++	ld [wGymLeaderNo], a
++	call CoopGymGetEvents
++	bit BIT_COOP_BEAT_LEADER, [hl]
++	jr z, .noReward
++	bit BIT_COOP_GOT_REWARD, [hl]
++	jr nz, .noReward
++	ld a, TEXT_COOPGYM_REWARD
++	ldh [hTextID], a
++	jp DisplayTextID
++.noReward
++	ld d, TEXT_COOPGYM_NEWS
++	jp CoopCheckNews
++
++.ScriptPointers:
++	dw CheckFightingMapTrainers
++	dw DisplayEnemyTrainerTextAndStartBattle
++	dw EndTrainerBattle
++
++; Return z unless a battle is starting, going on or ending.
++.isIdle
++	ld a, [wIsInBattle]
++	and a
++	ret nz
++	ld a, [wRedsHouse2FCurScript]
++	and a
++	ret
++
++.updateDoor
++	ld hl, wCurrentMapScriptFlags
++	bit BIT_CUR_MAP_LOADED_1, [hl]
++	jr nz, .update
++	call .isIdle
++	ret nz
++.update
++	ld a, [wCoopGym]
++	inc a
++	ld c, a
++	ld a, [wCoopPartnerFlags]
++.shift
++	dec c
++	jr z, .gotBit
++	srl a
++	jr .shift
++.gotBit
++	and 1 << BIT_COOP_GYM_DOOR
++	ld b, a
++	ld hl, .Doors
++	jp CoopUpdateDoors ; CoopCheckNews explains it
++
++.Doors:
++	; bit, block row, open block
++	db 1 << BIT_COOP_GYM_DOOR, 3, COOP_DOOR_OPEN_BLOCK
++	db 0 ; end
++
++; Return a pointer to the current gym's event flags in hl.
++CoopGymGetEvents:
++	ld a, [wCoopGym]
++	ld c, a
++	ld b, 0
++	ld hl, wEventFlags + EVENT_BEAT_GRASS_APPRENTICE / 8
++	add hl, bc
++	ret
++
++CoopGymSetLeaderMusic:
++	call CoopGymGetEvents
++	bit BIT_COOP_BEAT_LEADER, [hl]
++	ret nz
++	ld a, 1
++	ld [wGymLeaderNo], a
++	ret
++
++CoopGymRewardText:
++	text_asm
++	call CoopGymGetEvents
++	set BIT_COOP_GOT_REWARD, [hl]
++	ld hl, .TakeThisText
++	call PrintText
++	ld hl, .Rewards
++	call .lookUp
++	call CoopGiveMon
++	ld hl, .GotText
++	call PrintText
++	jp TextScriptEnd
++
++.lookUp
++	ld a, [wCoopGym]
++	ld c, a
++	ld b, 0
++	add hl, bc
++	ld a, [hl]
++	ret
++
++.Rewards: ; each knows an attack of its own type from the start
++	table_width 1
++	db BELLSPROUT
++	db VULPIX
++	db POLIWAG
++	assert_table_length NUM_COOP_GYMS
++
++.TakeThisText:
++	text "You earned this"
++	line "#MON!"
++	prompt
++
++.GotText:
++	text "<PLAYER> got"
++	line "@"
++	text_ram wNameBuffer
++	text "!"
++	done
++
++CoopGymApprenticeAfterBattleText:
++	text "The LEADER's door"
++	line "is open for your"
++	cont "partner now."
++	done
++
++CoopGymLeaderAfterBattleText:
++	text "You two make a"
++	line "great team!"
++	done
+diff --git a/engine/coop/map_scripts.asm b/engine/coop/map_scripts.asm
+new file mode 100644
+index 0000000..a11893f
+--- /dev/null
++++ b/engine/coop/map_scripts.asm
+@@ -0,0 +1,284 @@
++; Routines shared by the co-op maps, which are all in this bank.
++
++DEF COOP_DOOR_CLOSED_BLOCK EQU $24
++DEF COOP_DOOR_OPEN_BLOCK   EQU $05
++DEF COOP_DOOR_EXIT_BLOCK   EQU $04 ; open, with a mat
++
++; Publish the starter we own.
++CoopPublishPick:
++	ld a, [wPlayerStarter]
++	ld b, 0
++	and a
++	jr z, .gotPick
++	inc b
++	ASSERT COOP_STARTER_CHARMANDER == 1
++	cp CHARMANDER
++	jr z, .gotPick
++	inc b
++	ASSERT COOP_STARTER_SQUIRTLE == 2
++	cp SQUIRTLE
++	jr z, .gotPick
++	inc b
++	ASSERT COOP_STARTER_BULBASAUR == 3
++.gotPick
++	ld a, [wCoopMyPicks]
++	and COOP_PICK_SEQUENCE
++	or b
++	inc b
++	dec b
++	jr z, .notFinal
++	set BIT_COOP_PICK_FINAL, a
++.notFinal
++	ld [wCoopMyPicks], a
++	ret
++
++; Publish our progress, and remember the partner's.
++CoopPublishFlags:
++	ld hl, wEventFlags + EVENT_BEAT_GRASS_APPRENTICE / 8
++	ld b, 0
++FOR gym, NUM_COOP_GYMS
++	ld a, [hli]
++	bit BIT_COOP_BEAT_APPRENTICE, a
++	jr z, .notApprentice{d:gym}
++	set gym, b
++.notApprentice{d:gym}
++	bit BIT_COOP_BEAT_LEADER, a
++	jr z, .notLeader{d:gym}
++	set gym + COOP_LEADERS_SHIFT, b
++.notLeader{d:gym}
++ENDR
++	ld a, b
++	ld [wCoopMyFlags], a
++	ld a, 1
++	ld [wCoopActive], a
++	ld hl, wCoopPartnerFlags
++	ld a, [wCoopPartnerLive]
++	and COOP_PROGRESS_FLAGS
++	or [hl]
++	ld [hl], a
++	ret
++
++; Every co-op map's script starts with this.
++CoopMapScript:
++	call EnableAutoTextBoxDrawing
++	call CoopPublishPick
++	jr CoopPublishFlags
++
++; Return nz if the partner is connected and in the game.
++CoopPartnerReady:
++	ld a, [wCoopAlive]
++	and a
++	ret z
++	ld a, [wCoopPartnerActive]
++	and a
++	ret
++
++; Return c if both players together haven't beaten enough gyms yet.
++CoopCheckGate:
++	ld a, [wCoopPartnerFlags]
++	ld b, a
++	ld a, [wCoopMyFlags]
++	or b
++	and COOP_LEADER_FLAGS
++	ld b, 0
++.loop
++	add a
++	jr nc, .next
++	inc b
++.next
++	and a
++	jr nz, .loop
++	ld a, b
++	cp COOP_GYMS_NEEDED
++	ret
++
++; Tell the player what the partner has achieved since the last time.
++; d = this map's text ID for CoopNewsText
++CoopCheckNews:
++	ld a, [wCoopNewsShown]
++	cpl
++	ld b, a
++	ld a, [wCoopPartnerFlags]
++	and b
++	and COOP_PROGRESS_FLAGS
++	jr z, .noProgress
++	ld e, -1
++.findBit
++	inc e
++	srl a
++	jr nc, .findBit
++	jr .announce
++.noProgress
++	bit COOP_NEWS_GATE_OPEN, b
++	ret z
++	call CoopCheckGate
++	ret c
++	ld e, COOP_NEWS_GATE_OPEN
++.announce
++	ld a, e
++	ld [wCoopNews], a
++	inc e
++	ld a, 1
++.shift
++	dec e
++	jr z, .gotMask
++	add a
++	jr .shift
++.gotMask
++	ld hl, wCoopNewsShown
++	or [hl]
++	ld [hl], a
++	ld a, d
++	ldh [hTextID], a
++	jp DisplayTextID
++
++CoopNewsText:
++	text_asm
++	ld a, [wCoopNews]
++	add a
++	ld c, a
++	ld b, 0
++	ld hl, .Texts
++	add hl, bc
++	ld a, [hli]
++	ld h, [hl]
++	ld l, a
++	call PrintText
++	jp TextScriptEnd
++
++.Texts:
++	dw CoopNewsText0, CoopNewsText1, CoopNewsText2
++	dw CoopNewsText3, CoopNewsText4, CoopNewsText5
++	dw CoopNewsGateText
++
++CoopNewsText0:
++	text "Your partner beat"
++	line "the GRASS GYM's"
++	cont "apprentice!"
++
++	para "ERIKA's door is"
++	line "open for you."
++	done
++
++CoopNewsText1:
++	text "Your partner beat"
++	line "the FIRE GYM's"
++	cont "apprentice!"
++
++	para "BLAINE's door is"
++	line "open for you."
++	done
++
++CoopNewsText2:
++	text "Your partner beat"
++	line "the WATER GYM's"
++	cont "apprentice!"
++
++	para "MISTY's door is"
++	line "open for you."
++	done
++
++CoopNewsText3:
++	text "Your partner beat"
++	line "ERIKA, LEADER of"
++	cont "the GRASS GYM!"
++	done
++
++CoopNewsText4:
++	text "Your partner beat"
++	line "BLAINE, LEADER of"
++	cont "the FIRE GYM!"
++	done
++
++CoopNewsText5:
++	text "Your partner beat"
++	line "MISTY, LEADER of"
++	cont "the WATER GYM!"
++	done
++
++CoopNewsGateText:
++	text "You two have"
++	line "beaten 2 GYMs!"
++
++	para "You can go into"
++	line "the #MON"
++	cont "CENTER now."
++	done
++
++CoopPartnerText:
++	text "It's your partner!"
++	done
++
++; Add Pokémon a to the party, without asking for a nickname.
++; Leaves its name in wNameBuffer.
++CoopGiveMon:
++	ld [wCurPartySpecies], a
++	ld a, COOP_MON_LEVEL
++	ld [wCurEnemyLevel], a
++	ld a, $10 ; player's party, without asking for a nickname
++	ld [wMonDataLocation], a
++	call AddPartyMon
++	xor a
++	ld [wMonDataLocation], a
++	ld a, [wCurPartySpecies]
++	ld [wNamedObjectIndex], a
++	call GetMonName
++	ld a, [wPartyCount]
++	dec a
++	ld hl, wPartyMon1Nick
++	ld bc, NAME_LENGTH
++	call AddNTimes
++	ld d, h
++	ld e, l
++	ld hl, wNameBuffer
++	ld bc, NAME_LENGTH
++	call CopyData
++	ld a, [wCurPartySpecies]
++	jp PlayCry
++
++; Show the doors in b as open, and the others in table hl as closed. Returns the
++; doors that changed in a, or 0 if the map was only just loaded.
++CoopUpdateDoors:
++	push hl
++	ld hl, wCurrentMapScriptFlags
++	bit BIT_CUR_MAP_LOADED_1, [hl]
++	res BIT_CUR_MAP_LOADED_1, [hl]
++	pop hl
++	ld a, 0
++	jr nz, .show
++	ld a, [wCoopDoorsShown]
++	xor b
++	ret z
++	push af
++	push bc
++	ld a, SFX_GO_INSIDE
++	call PlaySound
++	pop bc
++	pop af
++.show
++	push af ; the doors that changed
++	ld a, b
++	ld [wCoopDoorsShown], a
++.loop
++	ld a, [hli]
++	and a
++	jr z, .done
++	ld d, a
++	ld a, [hli]
++	ld b, a
++	ld c, 2 ; every door is in the middle column
++	ld a, [wCoopDoorsShown]
++	and d
++	ld a, [hli]
++	jr nz, .gotBlock
++	ld a, COOP_DOOR_CLOSED_BLOCK
++.gotBlock
++	ld [wNewTileBlockID], a
++	push hl
++	predef ReplaceTileBlock
++	pop hl
++	jr .loop
++.done
++	pop af
++	ret
++
 diff --git a/engine/coop/partner_sprite.asm b/engine/coop/partner_sprite.asm
 new file mode 100644
-index 0000000..2a4a2b6
+index 0000000..f4c22c5
 --- /dev/null
 +++ b/engine/coop/partner_sprite.asm
-@@ -0,0 +1,304 @@
+@@ -0,0 +1,292 @@
 +; Shows the partner walking around in the maps that both players share.
 +;
 +; The partner is an ordinary map object that we steer ourselves. It isn't solid, so
@@ -624,19 +1446,7 @@ index 0000000..2a4a2b6
 +
 +; Return the current map as COOP_MAP_* in a, and z if it doesn't show the partner.
 +CoopGetMap:
-+	ld a, [wCurMap]
-+	cp PALLET_TOWN
-+	jr z, .field
-+	cp REDS_HOUSE_2F
-+	ld a, COOP_MAP_BUILDING
-+	jr z, .done
-+	xor a
-+.done
-+	and a
-+	ret
-+.field
-+	ld a, COOP_MAP_FIELD
-+	and a
++	coop_get_map
 +	ret
 +
 +; Called instead of UpdateNPCSprite. a = COOP_MAP_* of this map
@@ -653,7 +1463,7 @@ index 0000000..2a4a2b6
 +	ld c, a
 +	swap a
 +	srl a
-+	and %11
++	and %111
 +	cp b
 +	jp nz, .gone
 +	ld a, c
@@ -913,6 +1723,45 @@ index 0000000..2a4a2b6
 +	cp MAP_TILESET_SIZE
 +	ccf
 +	ret
+diff --git a/engine/events/pokecenter.asm b/engine/events/pokecenter.asm
+index e52c8f5..944db98 100644
+--- a/engine/events/pokecenter.asm
++++ b/engine/events/pokecenter.asm
+@@ -18,8 +18,8 @@ DisplayPokemonCenterDialogue_::
+ 	call LoadScreenTilesFromBuffer1 ; restore screen
+ 	ld hl, NeedYourPokemonText
+ 	call PrintText
+-	ld a, $18
+-	ld [wSprite01StateData1ImageIndex], a ; make the nurse turn to face the machine
++	ld a, $28 ; co-op: the nurse is object 2
++	ld [wSprite02StateData1ImageIndex], a ; make the nurse turn to face the machine
+ 	call Delay3
+ 	predef HealParty
+ 	farcall AnimateHealingMachine ; do the healing machine animation
+@@ -33,8 +33,8 @@ DisplayPokemonCenterDialogue_::
+ 	call PlaySound
+ 	ld hl, PokemonFightingFitText
+ 	call PrintText
+-	ld a, $14
+-	ld [wSprite01StateData1ImageIndex], a ; make the nurse bow
++	ld a, $24
++	ld [wSprite02StateData1ImageIndex], a ; make the nurse bow
+ 	ld c, a
+ 	call DelayFrames
+ 	jr .done
+diff --git a/engine/link/cable_club.asm b/engine/link/cable_club.asm
+index 2c22115..8076ea2 100644
+--- a/engine/link/cable_club.asm
++++ b/engine/link/cable_club.asm
+@@ -1,7 +1,7 @@
+ ; performs the appropriate action when the player uses the gameboy on the table in the Colosseum or Trade Center
+ ; In the Colosseum, it starts a battle. In the Trade Center, it displays the trade selection screen.
+ ; Before doing either action, it swaps random numbers, trainer names and party data with the other gameboy.
+-CableClub_DoBattleOrTrade:
++CableClub_DoBattleOrTrade::
+ 	ld c, 80
+ 	call DelayFrames
+ 	call ClearScreen
 diff --git a/engine/menus/main_menu.asm b/engine/menus/main_menu.asm
 index 102fafc..574e4d0 100644
 --- a/engine/menus/main_menu.asm
@@ -979,20 +1828,17 @@ index a5f13de..cdea390 100644
  	push af
  	ld a, SFX_SHRINK
 diff --git a/engine/overworld/special_warps.asm b/engine/overworld/special_warps.asm
-index b20d490..6d7d08d 100644
+index b20d490..add2b0d 100644
 --- a/engine/overworld/special_warps.asm
 +++ b/engine/overworld/special_warps.asm
-@@ -48,12 +48,21 @@ LoadSpecialWarpData:
+@@ -48,12 +48,18 @@ LoadSpecialWarpData:
  	ld hl, ColosseumFriendWarp
  	jr .copyWarpData
  .notColosseum
-+; co-op prototype: blackouts lead to the gym's entrance, everything else to the lobby
++; co-op: new games, continues and blackouts all lead to the lobby
 +	ld hl, wStatusFlags6
-+	bit BIT_ESCAPE_WARP, [hl]
 +	res BIT_ESCAPE_WARP, [hl]
-+	jr z, .newGameWarp
-+	ld hl, CoopGymWarp
-+	jr .copyWarpData
++	jr .newGameWarp
 +.unusedWarps
  	ld a, [wStatusFlags6]
  	bit BIT_DEBUG_MODE, a
@@ -1034,10 +1880,20 @@ index e6d8948..dcd8fd4 100644
  	ld a, [de] ; a = [j#SPRITESTATEDATA1_PICTUREID] (0 if slot is unused)
  	and a ; is this sprite slot slot used?
 diff --git a/home/overworld.asm b/home/overworld.asm
-index a25fff0..53082a9 100644
+index a25fff0..0f763dc 100644
 --- a/home/overworld.asm
 +++ b/home/overworld.asm
-@@ -1234,8 +1234,16 @@ CollisionCheckOnLand::
+@@ -340,9 +340,6 @@ OverworldLoopLessDelay::
+ .notCinnabarGym
+ 	ld hl, wStatusFlags4
+ 	set BIT_BATTLE_OVER_OR_BLACKOUT, [hl]
+-	ld a, [wCurMap]
+-	cp OAKS_LAB
+-	jp z, .noFaintCheck ; no blacking out if the player lost to the rival in Oak's lab
+ 	callfar AnyPartyAlive
+ 	ld a, d
+ 	and a
+@@ -1234,8 +1231,16 @@ CollisionCheckOnLand::
  	call IsSpriteInFrontOfPlayer ; check for sprite collisions again? when does the above check fail to detect a sprite collision?
  	ldh a, [hTextID]
  	and a ; was there a sprite collision?
@@ -1047,7 +1903,7 @@ index a25fff0..53082a9 100644
  	jr nz, .collision
 -; if no sprite collision
 +	ld a, [wSprite01StateData2YDisplacement] ; COOP_MAP_*, or 8 if this isn't the partner
-+	cp COOP_MAP_BUILDING + 1
++	cp NUM_COOP_MAPS
 +	jr nc, .collision
 +	xor a
 +	ldh [hTextID], a
@@ -1056,59 +1912,19 @@ index a25fff0..53082a9 100644
  	call CheckForJumpingAndTilePairCollisions
  	jr c, .collision
 diff --git a/home/serial.asm b/home/serial.asm
-index f8660b2..6fd58ae 100644
+index f8660b2..306b66e 100644
 --- a/home/serial.asm
 +++ b/home/serial.asm
-@@ -1,51 +1,18 @@
-+; The co-op link owns the serial port, so the Cable Club can't be used.
+@@ -1,8 +1,24 @@
++; The co-op link owns the serial port, except while the trade screen is in use.
  Serial::
  	push af
  	push bc
  	push de
  	push hl
--	ldh a, [hSerialConnectionStatus]
--	inc a
--	jr z, .connectionNotYetEstablished
--	ldh a, [rSB]
--	ldh [hSerialReceiveData], a
--	ldh a, [hSerialSendData]
--	ldh [rSB], a
--	ldh a, [hSerialConnectionStatus]
--	cp USING_INTERNAL_CLOCK
--	jr z, .done
--; using external clock
--	ld a, SC_START | SC_EXTERNAL
--	ldh [rSC], a
--	jr .done
--.connectionNotYetEstablished
--	ldh a, [rSB]
--	ldh [hSerialReceiveData], a
--	ldh [hSerialConnectionStatus], a
--	cp USING_INTERNAL_CLOCK
--	jr z, .usingInternalClock
--; using external clock
--	xor a
--	ldh [rSB], a
--	ld a, $3
--	ldh [rDIV], a
--.waitLoop
--	; bug: Writing any value to rDIV resets it to $00, so `jr nz, .waitLoop`
--	; falls through on the first read without waiting for rDIV to auto-increment
--	; from $3 to $80.
--	ldh a, [rDIV]
--	bit 7, a
--	jr nz, .waitLoop
--	ld a, SC_START | SC_EXTERNAL
--	ldh [rSC], a
--	jr .done
--.usingInternalClock
--	xor a
--	ldh [rSB], a
--.done
--	ld a, $1
--	ldh [hSerialReceivedNewData], a
--	ld a, SERIAL_NO_DATA_BYTE
--	ldh [hSerialSendData], a
++	ld a, [wCoopSuspended]
++	and a
++	jr nz, .original
 +	ldh a, [hLoadedROMBank]
 +	push af
 +	ld a, BANK(CoopLink_Serial)
@@ -1118,6 +1934,17 @@ index f8660b2..6fd58ae 100644
 +	pop af
 +	ldh [hLoadedROMBank], a
 +	ld [rROMB], a
++	jr .return
++
++.original
+ 	ldh a, [hSerialConnectionStatus]
+ 	inc a
+ 	jr z, .connectionNotYetEstablished
+@@ -46,6 +62,7 @@ Serial::
+ 	ldh [hSerialReceivedNewData], a
+ 	ld a, SERIAL_NO_DATA_BYTE
+ 	ldh [hSerialSendData], a
++.return
  	pop hl
  	pop de
  	pop bc
@@ -1138,10 +1965,18 @@ index fc5d266..9d3c20d 100644
  
  	ld a, [wAudioROMBank] ; music ROM bank
 diff --git a/includes.asm b/includes.asm
-index b6faf9a..d4156a0 100644
+index b6faf9a..3182b19 100644
 --- a/includes.asm
 +++ b/includes.asm
-@@ -20,6 +20,7 @@ INCLUDE "constants/ram_constants.asm"
+@@ -7,6 +7,7 @@ INCLUDE "macros/code.asm"
+ INCLUDE "macros/gfx.asm"
+ INCLUDE "macros/coords.asm"
+ INCLUDE "macros/vc.asm"
++INCLUDE "macros/coop.asm"
+ 
+ INCLUDE "macros/scripts/audio.asm"
+ INCLUDE "macros/scripts/maps.asm"
+@@ -20,6 +21,7 @@ INCLUDE "constants/ram_constants.asm"
  INCLUDE "constants/misc_constants.asm"
  INCLUDE "constants/gfx_constants.asm"
  INCLUDE "constants/serial_constants.asm"
@@ -1150,19 +1985,20 @@ index b6faf9a..d4156a0 100644
  INCLUDE "constants/type_constants.asm"
  INCLUDE "constants/battle_constants.asm"
 diff --git a/layout.link b/layout.link
-index 1b454a5..76b9751 100644
+index 1b454a5..94c33dc 100644
 --- a/layout.link
 +++ b/layout.link
-@@ -177,6 +177,8 @@ ROMX $2B
+@@ -177,6 +177,9 @@ ROMX $2B
  	"Pokédex Text"
  ROMX $2C
  	"Move Names"
 +ROMX $2D
 +	"Coop Link"
++	"Coop Maps"
  WRAM0
  	"Audio RAM"
  	org $c100
-@@ -188,6 +190,7 @@ WRAM0
+@@ -188,6 +191,7 @@ WRAM0
  	"Party Data"
  	"Main Data"
  	"Current Box Data"
@@ -1170,6 +2006,35 @@ index 1b454a5..76b9751 100644
  	org $df00
  	"Stack"
  VRAM
+diff --git a/macros/coop.asm b/macros/coop.asm
+new file mode 100644
+index 0000000..3a37f4c
+--- /dev/null
++++ b/macros/coop.asm
+@@ -0,0 +1,23 @@
++; Return the current map as COOP_MAP_* in a, and z if it doesn't show the partner.
++MACRO coop_get_map
++	ld a, [wCurMap]
++	ASSERT PALLET_TOWN == 0
++	and a
++	ld a, COOP_MAP_FIELD
++	jr z, .got_coop_map\@
++	ld a, [wCurMap]
++	cp CINNABAR_ISLAND
++	ld a, COOP_MAP_AREA_2
++	jr z, .got_coop_map\@
++	ld a, [wCurMap]
++	sub REDS_HOUSE_1F
++	cp VIRIDIAN_POKECENTER - REDS_HOUSE_1F + 1
++	jr nc, .no_coop_map\@
++	ASSERT VIRIDIAN_POKECENTER - REDS_HOUSE_1F == COOP_MAP_CENTER - COOP_MAP_GRASS_GYM
++	add COOP_MAP_GRASS_GYM
++	jr .got_coop_map\@
++.no_coop_map\@
++	xor a ; COOP_MAP_NONE
++.got_coop_map\@
++	and a
++ENDM
 diff --git a/main.asm b/main.asm
 index 951afdc..89ccaaf 100644
 --- a/main.asm
@@ -1192,10 +2057,89 @@ index 951afdc..89ccaaf 100644
 +
 +INCLUDE "engine/coop/coop_link.asm"
 diff --git a/maps.asm b/maps.asm
-index fb003f2..2c2841c 100644
+index fb003f2..b9728d6 100644
 --- a/maps.asm
 +++ b/maps.asm
-@@ -415,11 +415,6 @@ SECTION "Maps 8", ROMX
+@@ -4,9 +4,6 @@ INCLUDE "data/maps/headers/CeladonCity.asm"
+ INCLUDE "data/maps/objects/CeladonCity.asm"
+ CeladonCity_Blocks: INCBIN "maps/CeladonCity.blk"
+ 
+-INCLUDE "data/maps/headers/PalletTown.asm"
+-INCLUDE "data/maps/objects/PalletTown.asm"
+-PalletTown_Blocks: INCBIN "maps/PalletTown.blk"
+ 
+ INCLUDE "data/maps/headers/ViridianCity.asm"
+ INCLUDE "data/maps/objects/ViridianCity.asm"
+@@ -32,7 +29,6 @@ FuchsiaCity_Blocks: INCBIN "maps/FuchsiaCity.blk"
+ 
+ SECTION "Maps 2", ROMX
+ 
+-INCLUDE "scripts/PalletTown.asm"
+ INCLUDE "scripts/ViridianCity.asm"
+ INCLUDE "scripts/PewterCity.asm"
+ INCLUDE "scripts/CeruleanCity.asm"
+@@ -40,10 +36,6 @@ INCLUDE "scripts/VermilionCity.asm"
+ INCLUDE "scripts/CeladonCity.asm"
+ INCLUDE "scripts/FuchsiaCity.asm"
+ 
+-INCLUDE "data/maps/headers/BluesHouse.asm"
+-INCLUDE "scripts/BluesHouse.asm"
+-INCLUDE "data/maps/objects/BluesHouse.asm"
+-BluesHouse_Blocks: INCBIN "maps/BluesHouse.blk"
+ 
+ INCLUDE "data/maps/headers/VermilionTradeHouse.asm"
+ INCLUDE "scripts/VermilionTradeHouse.asm"
+@@ -73,9 +65,6 @@ SilphCo6F_Blocks: INCBIN "maps/SilphCo6F.blk"
+ 
+ SECTION "Maps 3", ROMX
+ 
+-INCLUDE "data/maps/headers/CinnabarIsland.asm"
+-INCLUDE "data/maps/objects/CinnabarIsland.asm"
+-CinnabarIsland_Blocks: INCBIN "maps/CinnabarIsland.blk"
+ 
+ INCLUDE "data/maps/headers/Route1.asm"
+ INCLUDE "data/maps/objects/Route1.asm"
+@@ -83,7 +72,6 @@ Route1_Blocks: INCBIN "maps/Route1.blk"
+ 
+ UndergroundPathRoute8_Blocks: INCBIN "maps/UndergroundPathRoute8.blk"
+ 
+-OaksLab_Blocks: INCBIN "maps/OaksLab.blk"
+ 
+ MrPsychicsHouse_Blocks:
+ NameRatersHouse_Blocks:
+@@ -109,13 +97,9 @@ DiglettsCaveRoute2_Blocks: INCBIN "maps/DiglettsCaveRoute2.blk"
+ 
+ SECTION "Maps 4", ROMX
+ 
+-INCLUDE "scripts/CinnabarIsland.asm"
+ 
+ INCLUDE "scripts/Route1.asm"
+ 
+-INCLUDE "data/maps/headers/OaksLab.asm"
+-INCLUDE "scripts/OaksLab.asm"
+-INCLUDE "data/maps/objects/OaksLab.asm"
+ 
+ INCLUDE "data/maps/headers/ViridianMart.asm"
+ INCLUDE "scripts/ViridianMart.asm"
+@@ -252,7 +236,6 @@ INCLUDE "data/maps/headers/LavenderTown.asm"
+ INCLUDE "data/maps/objects/LavenderTown.asm"
+ LavenderTown_Blocks: INCBIN "maps/LavenderTown.blk"
+ 
+-ViridianPokecenter_Blocks: INCBIN "maps/ViridianPokecenter.blk"
+ 
+ SafariZoneCenterRestHouse_Blocks:
+ SafariZoneWestRestHouse_Blocks:
+@@ -264,9 +247,6 @@ INCLUDE "scripts/LavenderTown.asm"
+ 
+ SECTION "Maps 6", ROMX
+ 
+-INCLUDE "data/maps/headers/ViridianPokecenter.asm"
+-INCLUDE "scripts/ViridianPokecenter.asm"
+-INCLUDE "data/maps/objects/ViridianPokecenter.asm"
+ 
+ INCLUDE "data/maps/headers/PokemonMansion1F.asm"
+ INCLUDE "scripts/PokemonMansion1F.asm"
+@@ -415,11 +395,6 @@ SECTION "Maps 8", ROMX
  
  INCLUDE "scripts/Route7.asm"
  
@@ -1207,34 +2151,114 @@ index fb003f2..2c2841c 100644
  INCLUDE "data/maps/headers/CeladonMart3F.asm"
  INCLUDE "scripts/CeladonMart3F.asm"
  INCLUDE "data/maps/objects/CeladonMart3F.asm"
-@@ -830,6 +825,11 @@ VermilionMart_Blocks: INCBIN "maps/VermilionMart.blk"
- CopycatsHouse2F_Blocks:
- RedsHouse2F_Blocks: INCBIN "maps/RedsHouse2F.blk"
+@@ -828,7 +803,8 @@ CeruleanMart_Blocks:
+ VermilionMart_Blocks: INCBIN "maps/VermilionMart.blk"
  
+ CopycatsHouse2F_Blocks:
+-RedsHouse2F_Blocks: INCBIN "maps/RedsHouse2F.blk"
++INCBIN "maps/CopycatsHouse2F.blk"
++
+ 
+ Museum1F_Blocks: INCBIN "maps/Museum1F.blk"
+ 
+@@ -848,9 +824,6 @@ Route2Gate_Blocks:
+ ViridianForestSouthGate_Blocks:
+ ViridianForestNorthGate_Blocks: INCBIN "maps/ViridianForestNorthGate.blk"
+ 
+-INCLUDE "data/maps/headers/RedsHouse2F.asm"
+-INCLUDE "scripts/RedsHouse2F.asm"
+-INCLUDE "data/maps/objects/RedsHouse2F.asm"
+ 
+ 
+ SECTION "Maps 16", ROMX
+@@ -1219,3 +1192,43 @@ INCLUDE "data/maps/headers/AgathasRoom.asm"
+ INCLUDE "scripts/AgathasRoom.asm"
+ INCLUDE "data/maps/objects/AgathasRoom.asm"
+ AgathasRoom_Blocks: INCBIN "maps/AgathasRoom.blk"
++
++SECTION "Coop Maps", ROMX
++
++INCLUDE "engine/coop/map_scripts.asm"
++INCLUDE "engine/coop/gym_scripts.asm"
++
++INCLUDE "data/maps/headers/PalletTown.asm"
++INCLUDE "scripts/PalletTown.asm"
++INCLUDE "data/maps/objects/PalletTown.asm"
++PalletTown_Blocks: INCBIN "maps/PalletTown.blk"
++
++INCLUDE "data/maps/headers/CinnabarIsland.asm"
++INCLUDE "scripts/CinnabarIsland.asm"
++INCLUDE "data/maps/objects/CinnabarIsland.asm"
++CinnabarIsland_Blocks: INCBIN "maps/CinnabarIsland.blk"
++
 +INCLUDE "data/maps/headers/RedsHouse1F.asm"
 +INCLUDE "scripts/RedsHouse1F.asm"
 +INCLUDE "data/maps/objects/RedsHouse1F.asm"
 +RedsHouse1F_Blocks: INCBIN "maps/RedsHouse1F.blk"
 +
- Museum1F_Blocks: INCBIN "maps/Museum1F.blk"
- 
- Museum2F_Blocks: INCBIN "maps/Museum2F.blk"
-diff --git a/maps/PalletTown.blk b/maps/PalletTown.blk
-index 64e5b9cc77c08df3423306a5d4f6480e09327536..b51e58ac133eeb7377cc5ddf144c8496825cc49d 100644
++INCLUDE "data/maps/headers/RedsHouse2F.asm"
++INCLUDE "scripts/RedsHouse2F.asm"
++INCLUDE "data/maps/objects/RedsHouse2F.asm"
++RedsHouse2F_Blocks: INCBIN "maps/RedsHouse2F.blk"
++
++INCLUDE "data/maps/headers/BluesHouse.asm"
++INCLUDE "scripts/BluesHouse.asm"
++INCLUDE "data/maps/objects/BluesHouse.asm"
++BluesHouse_Blocks: INCBIN "maps/BluesHouse.blk"
++
++INCLUDE "data/maps/headers/OaksLab.asm"
++INCLUDE "scripts/OaksLab.asm"
++INCLUDE "data/maps/objects/OaksLab.asm"
++OaksLab_Blocks: INCBIN "maps/OaksLab.blk"
++
++INCLUDE "data/maps/headers/ViridianPokecenter.asm"
++INCLUDE "scripts/ViridianPokecenter.asm"
++INCLUDE "data/maps/objects/ViridianPokecenter.asm"
++ViridianPokecenter_Blocks: INCBIN "maps/ViridianPokecenter.blk"
+diff --git a/maps/BluesHouse.blk b/maps/BluesHouse.blk
+index 823e6053c7b0b6eb783ce7ea4dc53c90ca3b7f09..0377e2136ef3adecc1eaa1bd3482006e1801e9f3 100644
+GIT binary patch
+literal 40
+fcmdN<RaMjBVP|FIWd#8(Z6HE$!D6heEUc^mJ1+t;
+
+literal 16
+XcmZSKW98&$Wa8)N;pJ!J=4S^01o{A=
+
+diff --git a/maps/CinnabarIsland.blk b/maps/CinnabarIsland.blk
+index 1a7922c905782dc4969357497530d973e06eeb11..c922458408ba46c5681518dbd971e7c3e3f06e39 100644
 GIT binary patch
 literal 90
-zcmd<*hXY1NE-o%cMn-;q#u6X}B!DbNMhi=b7$b*`EtCbMAgmIgLLdgI1L_1KxMBSK
-E00l<|0{{R3
+qcmd<*hXY1NMg>J6!Ozdg$Wc=SWdSL4R!IpXBM^hsK>#ufZX5vhjRiFT
+
+literal 90
+zcmb10QQ%dquIAz8lSnbQs;jOP5EPO~sjjZ91_23(ESLq9RZvt=1d0J=Yl>=$t0i>h
+Qz^Z`ioOR_PKqMOm0JV)9pa1{>
+
+diff --git a/maps/OaksLab.blk b/maps/OaksLab.blk
+index 64d2d6a259c34b36202f1b28c0bc5941d98a08fa..448f19e3e97e25f14f7abf48bfcf9558145d28ff 100644
+GIT binary patch
+literal 40
+fcmdN<RaMgwm1Y$eV+8>%Z6HE$!D6heEUc^mMk)fI
+
+literal 30
+fcmYdIOV7y2&SuTbVr6B`&CAGO1tJJwVPypXgr5d+
+
+diff --git a/maps/PalletTown.blk b/maps/PalletTown.blk
+index 64e5b9cc77c08df3423306a5d4f6480e09327536..aba8d579decc2893fa113810ede0316fd0be3a88 100644
+GIT binary patch
+literal 208
+zcmd<*M+1ytpr8n$`S}@3N`TCoA|L@|0r^0{1t%bU5ElY~d>&ptMmWLG&mkZv#0V#_
+es0W$~H4kn+Bcp{S+&qwV95%KPTQT*cIUfMIMGCwC
 
 literal 90
 zcmWIY4+`?<4hRYg@ME;FWCUSfKMosPMiBP(V}t@At2~U6hnEi|R#L(!V8sBHEe|U<
 X^!4MCl`||U;WG3M;7UzN1Oa~l<~k9m
 
 diff --git a/maps/RedsHouse1F.blk b/maps/RedsHouse1F.blk
-index 1b7d4f0711e443bb42c1a3f0e4f8e91caebbdcf2..dbe2bca5d37f21d07ff55108a5ca78d822327237 100644
+index 1b7d4f0711e443bb42c1a3f0e4f8e91caebbdcf2..cb61688f5bc32cc50ac3b6f6654aa217288c347e 100644
 GIT binary patch
-literal 50
-bcmdN<RaMi`VP$32(b8rGA~-<f!o^tuYQ6&`
+literal 40
+fcmdN<RaMh5Heod}W(5H)Z6HE$!D6heEUc^mT&V+r
 
 literal 16
 UcmZSKWM$_E0Y)Z%er|q#00m9}uK)l5
@@ -1248,8 +2272,17 @@ WcmdN<RaMhrg##^ZRv>}{Fc$zXO9G1k
 literal 16
 UcmWd-WaZ!o0bYK79)5ly00%e#;Q#;t
 
+diff --git a/maps/ViridianPokecenter.blk b/maps/ViridianPokecenter.blk
+index 9641efe416eabed621fd052b34106f2e687ca6ee..81dfaaa597d833a4ba455967ec19402d333ebd75 100644
+GIT binary patch
+delta 8
+Pcmb1<nIOr`#mxr*1=j%x
+
+delta 8
+Pcmb1<nIOr`&(8+{1?~Y6
+
 diff --git a/ram/wram.asm b/ram/wram.asm
-index 2d3a350..6d84595 100644
+index 2d3a350..9675d50 100644
 --- a/ram/wram.asm
 +++ b/ram/wram.asm
 @@ -2126,7 +2126,10 @@ wCompletedInGameTradeFlags:: dw
@@ -1264,13 +2297,34 @@ index 2d3a350..6d84595 100644
  
  wCardKeyDoorY:: db
  wCardKeyDoorX:: db
-@@ -2248,6 +2251,39 @@ wBoxMonNicksEnd::
+@@ -2211,10 +2214,19 @@ wNumSafariBalls:: db
+ ; 1 if pokemon is in the daycare
+ wDayCareInUse:: db
+ 
++UNION
+ wDayCareMonName:: ds NAME_LENGTH
+ wDayCareMonOT::   ds NAME_LENGTH
+ 
+ wDayCareMon:: box_struct wDayCareMon
++NEXTU
++; This game has no daycare, so co-op variables that may be saved go here.
++wCoopDoorsShown::  db ; which of the current map's doors are open
++wCoopChoice::      db ; starter being chosen
++wCoopNewsShown::   db ; bit set = that news has been announced
++wCoopNews::        db ; which news to announce
++wCoopGym::         db ; COOP_GYM_* of the current gym
++ENDU
+ 
+ wMainDataEnd::
+ 
+@@ -2248,6 +2260,38 @@ wBoxMonNicksEnd::
  wBoxDataEnd::
  
  
 +SECTION "Coop Link RAM", WRAM0
 +
 +; State of the background co-op link. Not saved, and not cleared by a new game.
++wCoopSuspended::   db ; nonzero while the trade screen uses the serial port instead
 +wCoopRole::        db ; 0 = clock slave, 1 = clock master
 +wCoopAlive::       db ; frames until the link counts as down; 0 = down
 +wCoopRoleTimer::   db ; frames until switching role while searching
@@ -1296,19 +2350,1551 @@ index 2d3a350..6d84595 100644
 +wCoopMyPicks::     db ; our claimed starter; the echo bits are added when sending
 +wCoopMyFlags::     db ; our flags, sent to the partner
 +wCoopActive::      db ; 1 once we are in the game, so our flags are meaningful
-+wCoopDoorsShown::  db ; which of the current map's doors are open
 +wCoopLobbyOpen::   db ; the lobby door stays open once it has opened, until power off
-+wCoopChoice::      db ; starter being chosen
 +
 +
  SECTION "Stack", WRAM0
  
  ; the stack grows downward
+diff --git a/scripts/BluesHouse.asm b/scripts/BluesHouse.asm
+index b85b6d2..73e79d0 100644
+--- a/scripts/BluesHouse.asm
++++ b/scripts/BluesHouse.asm
+@@ -1,89 +1,59 @@
+-BluesHouse_Script:
+-	call EnableAutoTextBoxDrawing
+-	ld hl, BluesHouse_ScriptPointers
+-	ld a, [wBluesHouseCurScript]
+-	jp CallFunctionInTable
+-
+-BluesHouse_ScriptPointers:
+-	def_script_pointers
+-	dw_const BluesHouseDefaultScript, SCRIPT_BLUESHOUSE_DEFAULT
+-	dw_const BluesHouseNoopScript,    SCRIPT_BLUESHOUSE_NOOP
++; The Fire gym. See engine/coop/gym_scripts.asm.
+ 
+-BluesHouseDefaultScript:
+-	SetEvent EVENT_ENTERED_BLUES_HOUSE
+-	ld a, SCRIPT_BLUESHOUSE_NOOP
+-	ld [wBluesHouseCurScript], a
+-	ret
+-
+-BluesHouseNoopScript:
+-	ret
++BluesHouse_Script:
++	ld a, COOP_GYM_FIRE
++	ld hl, CoopFireGymTrainerHeaders
++	jp CoopGymScript
+ 
+ BluesHouse_TextPointers:
+ 	def_text_pointers
+-	dw_const BluesHouseDaisySittingText, TEXT_BLUESHOUSE_DAISY_SITTING
+-	dw_const BluesHouseDaisyWalkingText, TEXT_BLUESHOUSE_DAISY_WALKING
+-	dw_const BluesHouseTownMapText,      TEXT_BLUESHOUSE_TOWN_MAP
+-
+-BluesHouseDaisySittingText:
++	dw_const CoopPartnerText,          TEXT_COOPFIREGYM_PARTNER
++	dw_const CoopFireGymApprenticeText, TEXT_COOPFIREGYM_APPRENTICE
++	dw_const CoopFireGymLeaderText,     TEXT_COOPFIREGYM_LEADER
++	dw_const CoopGymRewardText,        TEXT_COOPFIREGYM_REWARD
++	dw_const CoopNewsText,             TEXT_COOPFIREGYM_NEWS
++	ASSERT TEXT_COOPFIREGYM_REWARD == TEXT_COOPGYM_REWARD
++	ASSERT TEXT_COOPFIREGYM_NEWS == TEXT_COOPGYM_NEWS
++
++CoopFireGymTrainerHeaders:
++	def_trainers 2 ; the apprentice is object 2
++CoopFireGymApprenticeHeader: ; they only fight when spoken to, as battles can't be healed
++	trainer EVENT_BEAT_FIRE_APPRENTICE, 0, CoopFireGymApprenticeBattleText, CoopFireGymApprenticeEndBattleText, CoopGymApprenticeAfterBattleText
++CoopFireGymLeaderHeader:
++	trainer EVENT_BEAT_FIRE_LEADER, 0, CoopFireGymLeaderBattleText, CoopFireGymLeaderEndBattleText, CoopGymLeaderAfterBattleText
++	db -1 ; end
++
++CoopFireGymApprenticeBattleText:
++	text "Beat me, and I'll"
++	line "unlock BLAINE's"
++	cont "door for your"
++	cont "partner!"
++	done
++
++CoopFireGymApprenticeEndBattleText:
++	text "Burned out!"
++	prompt
++
++CoopFireGymLeaderBattleText:
++	text "Hah! I am BLAINE"
++	line "of the FIRE GYM!"
++	para "You had better"
++	line "have BURN HEAL!"
++	done
++
++CoopFireGymLeaderEndBattleText:
++	text "I've burnt out!"
++	prompt
++
++CoopFireGymApprenticeText:
+ 	text_asm
+-	CheckEvent EVENT_GOT_TOWN_MAP
+-	jr nz, .got_town_map
+-	CheckEvent EVENT_GOT_POKEDEX
+-	jr nz, .give_town_map
+-	ld hl, BluesHouseDaisyRivalAtLabText
+-	call PrintText
+-	jr .done
+-
+-.give_town_map
+-	ld hl, BluesHouseDaisyOfferMapText
+-	call PrintText
+-	lb bc, TOWN_MAP, 1
+-	call GiveItem
+-	jr nc, .bag_full
+-	ld a, TOGGLE_TOWN_MAP
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	ld hl, GotMapText
+-	call PrintText
+-	SetEvent EVENT_GOT_TOWN_MAP
+-	jr .done
+-
+-.got_town_map
+-	ld hl, BluesHouseDaisyUseMapText
+-	call PrintText
+-	jr .done
+-
+-.bag_full
+-	ld hl, BluesHouseDaisyBagFullText
+-	call PrintText
+-.done
++	ld hl, CoopFireGymApprenticeHeader
++	call TalkToTrainer
+ 	jp TextScriptEnd
+ 
+-BluesHouseDaisyRivalAtLabText:
+-	text_far _BluesHouseDaisyRivalAtLabText
+-	text_end
+-
+-BluesHouseDaisyOfferMapText:
+-	text_far _BluesHouseDaisyOfferMapText
+-	text_end
+-
+-GotMapText:
+-	text_far _GotMapText
+-	sound_get_key_item
+-	text_end
+-
+-BluesHouseDaisyBagFullText:
+-	text_far _BluesHouseDaisyBagFullText
+-	text_end
+-
+-BluesHouseDaisyUseMapText:
+-	text_far _BluesHouseDaisyUseMapText
+-	text_end
+-
+-BluesHouseDaisyWalkingText:
+-	text_far _BluesHouseDaisyWalkingText
+-	text_end
+-
+-BluesHouseTownMapText:
+-	text_far _BluesHouseTownMapText
+-	text_end
++CoopFireGymLeaderText:
++	text_asm
++	call CoopGymSetLeaderMusic
++	ld hl, CoopFireGymLeaderHeader
++	call TalkToTrainer
++	jp TextScriptEnd
+diff --git a/scripts/CinnabarIsland.asm b/scripts/CinnabarIsland.asm
+index ce1b683..c7d4240 100644
+--- a/scripts/CinnabarIsland.asm
++++ b/scripts/CinnabarIsland.asm
+@@ -1,87 +1,20 @@
+-CinnabarIsland_Script:
+-	call EnableAutoTextBoxDrawing
+-	ld hl, wCurrentMapScriptFlags
+-	set BIT_CUR_MAP_LOADED_1, [hl]
+-	ResetEvent EVENT_MANSION_SWITCH_ON
+-	ResetEvent EVENT_LAB_STILL_REVIVING_FOSSIL
+-	ld hl, CinnabarIsland_ScriptPointers
+-	ld a, [wCinnabarIslandCurScript]
+-	jp CallFunctionInTable
+-
+-CinnabarIsland_ScriptPointers:
+-	def_script_pointers
+-	dw_const CinnabarIslandDefaultScript,      SCRIPT_CINNABARISLAND_DEFAULT
+-	dw_const CinnabarIslandPlayerMovingScript, SCRIPT_CINNABARISLAND_PLAYER_MOVING
++; The second area, which is empty so far.
+ 
+-CinnabarIslandDefaultScript:
+-	ld b, SECRET_KEY
+-	call IsItemInBag
+-	ret nz
+-	ld a, [wYCoord]
+-	cp 4
+-	ret nz
+-	ld a, [wXCoord]
+-	cp 18
+-	ret nz
+-	ld a, PLAYER_DIR_UP
+-	ld [wPlayerMovingDirection], a
+-	ld a, TEXT_CINNABARISLAND_DOOR_IS_LOCKED
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	xor a
+-	ldh [hJoyHeld], a
+-	ld a, $1
+-	ld [wSimulatedJoypadStatesIndex], a
+-	ld a, PAD_DOWN
+-	ld [wSimulatedJoypadStatesEnd], a
+-	call StartSimulatingJoypadStates
+-	xor a
+-	ld [wSpritePlayerStateData1FacingDirection], a
+-	ld [wJoyIgnore], a
+-	ld a, SCRIPT_CINNABARISLAND_PLAYER_MOVING
+-	ld [wCinnabarIslandCurScript], a
+-	ret
+-
+-CinnabarIslandPlayerMovingScript:
+-	ld a, [wSimulatedJoypadStatesIndex]
+-	and a
+-	ret nz
+-	call Delay3
+-	ld a, SCRIPT_CINNABARISLAND_DEFAULT
+-	ld [wCinnabarIslandCurScript], a
+-	ret
++CinnabarIsland_Script:
++	call CoopMapScript
++	ld d, TEXT_COOPAREA2_NEWS
++	jp CoopCheckNews
+ 
+ CinnabarIsland_TextPointers:
+ 	def_text_pointers
+-	dw_const CinnabarIslandGirlText,           TEXT_CINNABARISLAND_GIRL
+-	dw_const CinnabarIslandGamblerText,        TEXT_CINNABARISLAND_GAMBLER
+-	dw_const CinnabarIslandSignText,           TEXT_CINNABARISLAND_SIGN
+-	dw_const MartSignText,                     TEXT_CINNABARISLAND_MART_SIGN
+-	dw_const PokeCenterSignText,               TEXT_CINNABARISLAND_POKECENTER_SIGN
+-	dw_const CinnabarIslandPokemonLabSignText, TEXT_CINNABARISLAND_POKEMONLAB_SIGN
+-	dw_const CinnabarIslandGymSignText,        TEXT_CINNABARISLAND_GYM_SIGN
+-	dw_const CinnabarIslandDoorIsLockedText,   TEXT_CINNABARISLAND_DOOR_IS_LOCKED
+-
+-CinnabarIslandDoorIsLockedText:
+-	text_far _CinnabarIslandDoorIsLockedText
+-	text_end
+-
+-CinnabarIslandGirlText:
+-	text_far _CinnabarIslandGirlText
+-	text_end
+-
+-CinnabarIslandGamblerText:
+-	text_far _CinnabarIslandGamblerText
+-	text_end
+-
+-CinnabarIslandSignText:
+-	text_far _CinnabarIslandSignText
+-	text_end
++	dw_const CoopPartnerText,   TEXT_COOPAREA2_PARTNER
++	dw_const CoopArea2SignText, TEXT_COOPAREA2_SIGN
++	dw_const CoopNewsText,      TEXT_COOPAREA2_NEWS
+ 
+-CinnabarIslandPokemonLabSignText:
+-	text_far _CinnabarIslandPokemonLabSignText
+-	text_end
++CoopArea2SignText:
++	text "You made it to the"
++	line "next area!"
+ 
+-CinnabarIslandGymSignText:
+-	text_far _CinnabarIslandGymSignText
+-	text_end
++	para "There's nothing"
++	line "here yet."
++	done
+diff --git a/scripts/OaksLab.asm b/scripts/OaksLab.asm
+index 19d0ec0..ef7e279 100644
+--- a/scripts/OaksLab.asm
++++ b/scripts/OaksLab.asm
+@@ -1,1232 +1,60 @@
+-OaksLab_Script:
+-	CheckEvent EVENT_PALLET_AFTER_GETTING_POKEBALLS_2
+-	call nz, OaksLabLoadTextPointers2Script
+-	ld a, 1 << BIT_NO_AUTO_TEXT_BOX
+-	ld [wAutoTextBoxDrawingControl], a
+-	xor a
+-	ld [wDoNotWaitForButtonPressAfterDisplayingText], a
+-	ld hl, OaksLab_ScriptPointers
+-	ld a, [wOaksLabCurScript]
+-	jp CallFunctionInTable
+-
+-OaksLab_ScriptPointers:
+-	def_script_pointers
+-	dw_const OaksLabDefaultScript,                   SCRIPT_OAKSLAB_DEFAULT
+-	dw_const OaksLabOakEntersLabScript,              SCRIPT_OAKSLAB_OAK_ENTERS_LAB
+-	dw_const OaksLabToggleOaksScript,                SCRIPT_OAKSLAB_TOGGLE_OAKS
+-	dw_const OaksLabPlayerEntersLabScript,           SCRIPT_OAKSLAB_PLAYER_ENTERS_LAB
+-	dw_const OaksLabFollowedOakScript,               SCRIPT_OAKSLAB_FOLLOWED_OAK
+-	dw_const OaksLabOakChooseMonSpeechScript,        SCRIPT_OAKSLAB_OAK_CHOOSE_MON_SPEECH
+-	dw_const OaksLabPlayerDontGoAwayScript,          SCRIPT_OAKSLAB_PLAYER_DONT_GO_AWAY_SCRIPT
+-	dw_const OaksLabPlayerForcedToWalkBackScript,    SCRIPT_OAKSLAB_PLAYER_FORCED_TO_WALK_BACK_SCRIPT
+-	dw_const OaksLabChoseStarterScript,              SCRIPT_OAKSLAB_CHOSE_STARTER_SCRIPT
+-	dw_const OaksLabRivalChoosesStarterScript,       SCRIPT_OAKSLAB_RIVAL_CHOOSES_STARTER
+-	dw_const OaksLabRivalChallengesPlayerScript,     SCRIPT_OAKSLAB_RIVAL_CHALLENGES_PLAYER
+-	dw_const OaksLabRivalStartBattleScript,          SCRIPT_OAKSLAB_RIVAL_START_BATTLE
+-	dw_const OaksLabRivalEndBattleScript,            SCRIPT_OAKSLAB_RIVAL_END_BATTLE
+-	dw_const OaksLabRivalStartsExitScript,           SCRIPT_OAKSLAB_RIVAL_STARTS_EXIT
+-	dw_const OaksLabPlayerWatchRivalExitScript,      SCRIPT_OAKSLAB_PLAYER_WATCH_RIVAL_EXIT
+-	dw_const OaksLabRivalArrivesAtOaksRequestScript, SCRIPT_OAKSLAB_RIVAL_ARRIVES_AT_OAKS_REQUEST
+-	dw_const OaksLabOakGivesPokedexScript,           SCRIPT_OAKSLAB_OAK_GIVES_POKEDEX
+-	dw_const OaksLabRivalLeavesWithPokedexScript,    SCRIPT_OAKSLAB_RIVAL_LEAVES_WITH_POKEDEX
+-	dw_const OaksLabNoopScript,                      SCRIPT_OAKSLAB_NOOP
+-
+-OaksLabDefaultScript:
+-	CheckEvent EVENT_OAK_APPEARED_IN_PALLET
+-	ret z
+-	ld a, [wNPCMovementScriptFunctionNum]
+-	and a
+-	ret nz
+-	ld a, TOGGLE_OAKS_LAB_OAK_2
+-	ld [wToggleableObjectIndex], a
+-	predef ShowObject
+-	ld hl, wStatusFlags4
+-	res BIT_NO_BATTLES, [hl]
+-
+-	ld a, SCRIPT_OAKSLAB_OAK_ENTERS_LAB
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabOakEntersLabScript:
+-	ld a, OAKSLAB_OAK2
+-	ldh [hSpriteIndex], a
+-	ld de, OakEntryMovement
+-	call MoveSprite
+-
+-	ld a, SCRIPT_OAKSLAB_TOGGLE_OAKS
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OakEntryMovement:
+-	db NPC_MOVEMENT_UP
+-	db NPC_MOVEMENT_UP
+-	db NPC_MOVEMENT_UP
+-	db -1 ; end
+-
+-OaksLabToggleOaksScript:
+-	ld a, [wStatusFlags5]
+-	bit BIT_SCRIPTED_NPC_MOVEMENT, a
+-	ret nz
+-	ld a, TOGGLE_OAKS_LAB_OAK_2
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	ld a, TOGGLE_OAKS_LAB_OAK_1
+-	ld [wToggleableObjectIndex], a
+-	predef ShowObject
+-
+-	ld a, SCRIPT_OAKSLAB_PLAYER_ENTERS_LAB
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabPlayerEntersLabScript:
+-	call Delay3
+-	ld hl, wSimulatedJoypadStatesEnd
+-	ld de, PlayerEntryMovementRLE
+-	call DecodeRLEList
+-	dec a
+-	ld [wSimulatedJoypadStatesIndex], a
+-	call StartSimulatingJoypadStates
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	xor a
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	ld a, OAKSLAB_OAK1
+-	ldh [hSpriteIndex], a
+-	xor a
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-
+-	ld a, SCRIPT_OAKSLAB_FOLLOWED_OAK
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-PlayerEntryMovementRLE:
+-	db PAD_UP, 8
+-	db -1 ; end
+-
+-OaksLabFollowedOakScript:
+-	ld a, [wSimulatedJoypadStatesIndex]
+-	and a
+-	ret nz
+-	SetEvent EVENT_FOLLOWED_OAK_INTO_LAB
+-	SetEvent EVENT_FOLLOWED_OAK_INTO_LAB_2
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITE_FACING_UP
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	call UpdateSprites
+-	ld hl, wStatusFlags7
+-	res BIT_NO_MAP_MUSIC, [hl]
+-	call PlayDefaultMusic
+-
+-	ld a, SCRIPT_OAKSLAB_OAK_CHOOSE_MON_SPEECH
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabOakChooseMonSpeechScript:
+-	ld a, PAD_SELECT | PAD_START | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	ld a, TEXT_OAKSLAB_RIVAL_FED_UP_WITH_WAITING
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call Delay3
+-	ld a, TEXT_OAKSLAB_OAK_CHOOSE_MON
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call Delay3
+-	ld a, TEXT_OAKSLAB_RIVAL_WHAT_ABOUT_ME
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call Delay3
+-	ld a, TEXT_OAKSLAB_OAK_BE_PATIENT
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	SetEvent EVENT_OAK_ASKED_TO_CHOOSE_MON
+-	xor a
+-	ld [wJoyIgnore], a
+-
+-	ld a, SCRIPT_OAKSLAB_PLAYER_DONT_GO_AWAY_SCRIPT
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabPlayerDontGoAwayScript:
+-	ld a, [wYCoord]
+-	cp 6
+-	ret nz
+-	ld a, OAKSLAB_OAK1
+-	ldh [hSpriteIndex], a
+-	xor a ; SPRITE_FACING_DOWN
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	xor a ; SPRITE_FACING_DOWN
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	call UpdateSprites
+-	ld a, TEXT_OAKSLAB_OAK_DONT_GO_AWAY_YET
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	ld a, $1
+-	ld [wSimulatedJoypadStatesIndex], a
+-	ld a, PAD_UP
+-	ld [wSimulatedJoypadStatesEnd], a
+-	call StartSimulatingJoypadStates
+-	ld a, PLAYER_DIR_UP
+-	ld [wPlayerMovingDirection], a
+-
+-	ld a, SCRIPT_OAKSLAB_PLAYER_FORCED_TO_WALK_BACK_SCRIPT
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabPlayerForcedToWalkBackScript:
+-	ld a, [wSimulatedJoypadStatesIndex]
+-	and a
+-	ret nz
+-	call Delay3
+-
+-	ld a, SCRIPT_OAKSLAB_PLAYER_DONT_GO_AWAY_SCRIPT
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabChoseStarterScript:
+-	ld a, [wPlayerStarter]
+-	cp STARTER1
+-	jr z, .Charmander
+-	cp STARTER2
+-	jr z, .Squirtle
+-	jr .Bulbasaur
+-.Charmander
+-	ld de, .MiddleBallMovement1
+-	ld a, [wYCoord]
+-	cp 4 ; is the player standing below the table?
+-	jr z, .moveBlue
+-	ld de, .MiddleBallMovement2
+-	jr .moveBlue
+-
+-.MiddleBallMovement1
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_UP
+-	db -1 ; end
+-
+-.MiddleBallMovement2
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db -1 ; end
+-
+-.Squirtle
+-	ld de, .RightBallMovement1
+-	ld a, [wYCoord]
+-	cp 4 ; is the player standing below the table?
+-	jr z, .moveBlue
+-	ld de, .RightBallMovement2
+-	jr .moveBlue
+-
+-.RightBallMovement1
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_UP
+-	db -1 ; end
+-
+-.RightBallMovement2
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db NPC_MOVEMENT_RIGHT
+-	db -1 ; end
+-
+-.Bulbasaur
+-	ld de, .LeftBallMovement1
+-	ld a, [wXCoord]
+-	cp 9 ; is the player standing to the right of the table?
+-	jr nz, .moveBlue
+-	push hl
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITESTATEDATA1_YPIXELS
+-	ldh [hSpriteDataOffset], a
+-	call GetPointerWithinSpriteStateData1
+-	push hl
+-	ld [hl], $4c ; SPRITESTATEDATA1_YPIXELS
+-	inc hl
+-	inc hl
+-	ld [hl], $0 ; SPRITESTATEDATA1_XPIXELS
+-	pop hl
+-	inc h
+-	ld [hl], 8 ; SPRITESTATEDATA2_MAPY
+-	inc hl
+-	ld [hl], 9 ; SPRITESTATEDATA2_MAPX
+-	ld de, .LeftBallMovement2 ; the rival is not currently onscreen, so account for that
+-	pop hl
+-	jr .moveBlue
+-
+-.LeftBallMovement1
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_RIGHT
+-.LeftBallMovement2
+-	db NPC_MOVEMENT_RIGHT
+-	db -1 ; end
+-
+-.moveBlue
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	call MoveSprite
+-
+-	ld a, SCRIPT_OAKSLAB_RIVAL_CHOOSES_STARTER
+-	ld [wOaksLabCurScript], a
+-	ret
++; The Water gym. See engine/coop/gym_scripts.asm.
+ 
+-OaksLabRivalChoosesStarterScript:
+-	ld a, [wStatusFlags5]
+-	bit BIT_SCRIPTED_NPC_MOVEMENT, a
+-	ret nz
+-	ld a, PAD_SELECT | PAD_START | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITE_FACING_UP
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	ld a, TEXT_OAKSLAB_RIVAL_ILL_TAKE_THIS_ONE
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	ld a, [wRivalStarterBallSpriteIndex]
+-	cp OAKSLAB_CHARMANDER_POKE_BALL
+-	jr nz, .not_charmander
+-	ld a, TOGGLE_STARTER_BALL_1
+-	jr .hideBallAndContinue
+-.not_charmander
+-	cp OAKSLAB_SQUIRTLE_POKE_BALL
+-	jr nz, .not_squirtle
+-	ld a, TOGGLE_STARTER_BALL_2
+-	jr .hideBallAndContinue
+-.not_squirtle
+-	ld a, TOGGLE_STARTER_BALL_3
+-.hideBallAndContinue
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	call Delay3
+-	ld a, [wRivalStarterTemp]
+-	ld [wRivalStarter], a
+-	ld [wCurPartySpecies], a
+-	ld [wNamedObjectIndex], a
+-	call GetMonName
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITE_FACING_UP
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	ld a, TEXT_OAKSLAB_RIVAL_RECEIVED_MON
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	SetEvent EVENT_GOT_STARTER
+-	xor a
+-	ld [wJoyIgnore], a
+-
+-	ld a, SCRIPT_OAKSLAB_RIVAL_CHALLENGES_PLAYER
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabRivalChallengesPlayerScript:
+-	ld a, [wYCoord]
+-	cp 6
+-	ret nz
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	xor a ; SPRITE_FACING_DOWN
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	ld a, PLAYER_DIR_UP
+-	ld [wPlayerMovingDirection], a
+-	ld c, BANK(Music_MeetRival)
+-	ld a, MUSIC_MEET_RIVAL
+-	call PlayMusic
+-	ld a, TEXT_OAKSLAB_RIVAL_ILL_TAKE_YOU_ON
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	ld a, $1
+-	ldh [hNPCPlayerRelativePosPerspective], a
+-	ld a, $1
+-	swap a
+-	ldh [hNPCSpriteOffset], a
+-	predef CalcPositionOfPlayerRelativeToNPC
+-	ldh a, [hNPCPlayerYDistance]
+-	dec a
+-	ldh [hNPCPlayerYDistance], a
+-	predef FindPathToPlayer
+-	ld de, wNPCMovementDirections2
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	call MoveSprite
+-
+-	ld a, SCRIPT_OAKSLAB_RIVAL_START_BATTLE
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabRivalStartBattleScript:
+-	ld a, [wStatusFlags5]
+-	bit BIT_SCRIPTED_NPC_MOVEMENT, a
+-	ret nz
+-
+-	; define which team rival uses, and fight it
+-	ld a, OPP_RIVAL1
+-	ld [wCurOpponent], a
+-	ld a, [wRivalStarter]
+-	cp STARTER2
+-	jr nz, .not_squirtle
+-	ld a, $1
+-	jr .done
+-.not_squirtle
+-	cp STARTER3
+-	jr nz, .not_bulbasaur
+-	ld a, $2
+-	jr .done
+-.not_bulbasaur
+-	ld a, $3
+-.done
+-	ld [wTrainerNo], a
+-	ld a, OAKSLAB_RIVAL
+-	ld [wSpriteIndex], a
+-	call GetSpritePosition1
+-	ld hl, OaksLabRivalIPickedTheWrongPokemonText
+-	ld de, OaksLabRivalAmIGreatOrWhatText
+-	call SaveEndBattleTextPointers
+-	ld hl, wStatusFlags3
+-	set BIT_TALKED_TO_TRAINER, [hl]
+-	set BIT_PRINT_END_BATTLE_TEXT, [hl]
+-	xor a
+-	ld [wJoyIgnore], a
+-	ld a, PLAYER_DIR_UP
+-	ld [wPlayerMovingDirection], a
+-	ld a, SCRIPT_OAKSLAB_RIVAL_END_BATTLE
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabRivalEndBattleScript:
+-	ld a, PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	ld a, PLAYER_DIR_UP
+-	ld [wPlayerMovingDirection], a
+-	call UpdateSprites
+-	ld a, OAKSLAB_RIVAL
+-	ld [wSpriteIndex], a
+-	call SetSpritePosition1
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	xor a ; SPRITE_FACING_DOWN
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	predef HealParty
+-	SetEvent EVENT_BATTLED_RIVAL_IN_OAKS_LAB
+-
+-	ld a, SCRIPT_OAKSLAB_RIVAL_STARTS_EXIT
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabRivalStartsExitScript:
+-	ld c, 20
+-	call DelayFrames
+-	ld a, TEXT_OAKSLAB_RIVAL_SMELL_YOU_LATER
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	farcall Music_RivalAlternateStart
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld de, .RivalExitMovement
+-	call MoveSprite
+-	ld a, [wXCoord]
+-	cp 4
+-	; move left or right depending on where the player is standing
+-	jr nz, .moveLeft
+-	ld a, NPC_MOVEMENT_RIGHT
+-	jr .next
+-.moveLeft
+-	ld a, NPC_MOVEMENT_LEFT
+-.next
+-	ld [wNPCMovementDirections], a
+-
+-	ld a, SCRIPT_OAKSLAB_PLAYER_WATCH_RIVAL_EXIT
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-.RivalExitMovement
+-	db NPC_CHANGE_FACING
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_DOWN
+-	db NPC_MOVEMENT_DOWN
+-	db -1 ; end
+-
+-OaksLabPlayerWatchRivalExitScript:
+-	ld a, [wStatusFlags5]
+-	bit BIT_SCRIPTED_NPC_MOVEMENT, a
+-	jr nz, .checkRivalPosition
+-	ld a, TOGGLE_OAKS_LAB_RIVAL
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	xor a
+-	ld [wJoyIgnore], a
+-	call PlayDefaultMusic ; reset to map music
+-	ld a, SCRIPT_OAKSLAB_NOOP
+-	ld [wOaksLabCurScript], a
+-	jr .done
+-; make the player keep facing the rival as he walks away
+-.checkRivalPosition
+-	ld a, [wNPCNumScriptedSteps]
+-	cp $5
+-	jr nz, .turnPlayerDown
+-	ld a, [wXCoord]
+-	cp 4
+-	jr nz, .turnPlayerLeft
+-	ld a, SPRITE_FACING_RIGHT
+-	ld [wSpritePlayerStateData1FacingDirection], a
+-	jr .done
+-.turnPlayerLeft
+-	ld a, SPRITE_FACING_LEFT
+-	ld [wSpritePlayerStateData1FacingDirection], a
+-	jr .done
+-.turnPlayerDown
+-	cp $4
+-	ret nz
+-	xor a ; SPRITE_FACING_DOWN
+-	ld [wSpritePlayerStateData1FacingDirection], a
+-.done
+-	ret
+-
+-OaksLabRivalArrivesAtOaksRequestScript:
+-	xor a
+-	ldh [hJoyHeld], a
+-	call EnableAutoTextBoxDrawing
+-	ld a, SFX_STOP_ALL_MUSIC
+-	ld [wNewSoundID], a
+-	call PlaySound
+-	farcall Music_RivalAlternateStart
+-	ld a, TEXT_OAKSLAB_RIVAL_GRAMPS
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call OaksLabCalcRivalMovementScript
+-	ld a, TOGGLE_OAKS_LAB_RIVAL
+-	ld [wToggleableObjectIndex], a
+-	predef ShowObject
+-	ld a, [wNPCMovementDirections2Index]
+-	ld [wSavedNPCMovementDirections2Index], a
+-	ld b, 0
+-	ld c, a
+-	ld hl, wNPCMovementDirections2
+-	ld a, NPC_MOVEMENT_UP
+-	call FillMemory
+-	ld [hl], $ff
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld de, wNPCMovementDirections2
+-	call MoveSprite
+-
+-	ld a, SCRIPT_OAKSLAB_OAK_GIVES_POKEDEX
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabRivalFaceUpOakFaceDownScript:
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITE_FACING_UP
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	ld a, OAKSLAB_OAK2
+-	ldh [hSpriteIndex], a
+-	xor a ; SPRITE_FACING_DOWN
+-	ldh [hSpriteFacingDirection], a
+-	jp SetSpriteFacingDirectionAndDelay
+-
+-OaksLabOakGivesPokedexScript:
+-	ld a, [wStatusFlags5]
+-	bit BIT_SCRIPTED_NPC_MOVEMENT, a
+-	ret nz
+-	call EnableAutoTextBoxDrawing
+-	call PlayDefaultMusic
+-	ld a, PAD_SELECT | PAD_START | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	call OaksLabRivalFaceUpOakFaceDownScript
+-	ld a, TEXT_OAKSLAB_RIVAL_WHAT_DID_YOU_CALL_ME_FOR
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call DelayFrame
+-	call OaksLabRivalFaceUpOakFaceDownScript
+-	ld a, TEXT_OAKSLAB_OAK_I_HAVE_A_REQUEST
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call DelayFrame
+-	call OaksLabRivalFaceUpOakFaceDownScript
+-	ld a, TEXT_OAKSLAB_OAK_MY_INVENTION_POKEDEX
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call DelayFrame
+-	ld a, TEXT_OAKSLAB_OAK_GOT_POKEDEX
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	call Delay3
+-	ld a, TOGGLE_POKEDEX_1
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	ld a, TOGGLE_POKEDEX_2
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	call OaksLabRivalFaceUpOakFaceDownScript
+-	ld a, TEXT_OAKSLAB_OAK_THAT_WAS_MY_DREAM
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITE_FACING_RIGHT
+-	ldh [hSpriteFacingDirection], a
+-	call SetSpriteFacingDirectionAndDelay
+-	call Delay3
+-	ld a, TEXT_OAKSLAB_RIVAL_LEAVE_IT_ALL_TO_ME
+-	ldh [hTextID], a
+-	call DisplayTextID
+-	SetEvent EVENT_GOT_POKEDEX
+-	SetEvent EVENT_OAK_GOT_PARCEL
+-	ld a, TOGGLE_LYING_OLD_MAN
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	ld a, TOGGLE_OLD_MAN
+-	ld [wToggleableObjectIndex], a
+-	predef ShowObject
+-	ld a, [wSavedNPCMovementDirections2Index]
+-	ld b, 0
+-	ld c, a
+-	ld hl, wNPCMovementDirections2
+-	xor a ; NPC_MOVEMENT_DOWN
+-	call FillMemory
+-	ld [hl], $ff
+-	ld a, SFX_STOP_ALL_MUSIC
+-	ld [wNewSoundID], a
+-	call PlaySound
+-	farcall Music_RivalAlternateStart
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld de, wNPCMovementDirections2
+-	call MoveSprite
+-
+-	ld a, SCRIPT_OAKSLAB_RIVAL_LEAVES_WITH_POKEDEX
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabRivalLeavesWithPokedexScript:
+-	ld a, [wStatusFlags5]
+-	bit BIT_SCRIPTED_NPC_MOVEMENT, a
+-	ret nz
+-	call PlayDefaultMusic
+-	ld a, TOGGLE_OAKS_LAB_RIVAL
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	SetEvent EVENT_1ST_ROUTE22_RIVAL_BATTLE
+-	ResetEventReuseHL EVENT_2ND_ROUTE22_RIVAL_BATTLE
+-	SetEventReuseHL EVENT_ROUTE22_RIVAL_WANTS_BATTLE
+-	ld a, TOGGLE_ROUTE_22_RIVAL_1
+-	ld [wToggleableObjectIndex], a
+-	predef ShowObject
+-	ld a, SCRIPT_PALLETTOWN_DAISY
+-	ld [wPalletTownCurScript], a
+-	xor a
+-	ld [wJoyIgnore], a
+-
+-	ld a, SCRIPT_OAKSLAB_NOOP
+-	ld [wOaksLabCurScript], a
+-	ret
+-
+-OaksLabNoopScript:
+-	ret
+-
+-OaksLabScript_RemoveParcel:
+-	ld hl, wBagItems
+-	ld bc, 0
+-.loop
+-	ld a, [hli]
+-	cp $ff
+-	ret z
+-	cp OAKS_PARCEL
+-	jr z, .foundParcel
+-	inc hl
+-	inc c
+-	jr .loop
+-.foundParcel
+-	ld hl, wNumBagItems
+-	ld a, c
+-	ld [wWhichPokemon], a
+-	ld a, 1
+-	ld [wItemQuantity], a
+-	jp RemoveItemFromInventory
+-
+-OaksLabCalcRivalMovementScript:
+-	ld a, $7c
+-	ldh [hSpriteScreenYCoord], a
+-	ld a, 8
+-	ldh [hSpriteMapXCoord], a
+-	ld a, [wYCoord]
+-	cp 3
+-	jr nz, .not_below_oak
+-	ld a, $4
+-	ld [wNPCMovementDirections2Index], a
+-	ld a, $30
+-	ld b, 11
+-	jr .done
+-.not_below_oak
+-	cp 1
+-	jr nz, .not_above_oak
+-	ld a, $2
+-	ld [wNPCMovementDirections2Index], a
+-	ld a, $30
+-	ld b, 9
+-	jr .done
+-.not_above_oak
+-	ld a, $3
+-	ld [wNPCMovementDirections2Index], a
+-	ld b, 10
+-	ld a, [wXCoord]
+-	cp 4
+-	jr nz, .not_left_of_oak
+-	ld a, $40
+-	jr .done
+-.not_left_of_oak
+-	ld a, $20
+-.done
+-	ldh [hSpriteScreenXCoord], a
+-	ld a, b
+-	ldh [hSpriteMapYCoord], a
+-	ld a, OAKSLAB_RIVAL
+-	ld [wSpriteIndex], a
+-	call SetSpritePosition1
+-	ret
+-
+-OaksLabLoadTextPointers2Script:
+-	ld hl, OaksLab_TextPointers2
+-	ld a, l
+-	ld [wCurMapTextPtr], a
+-	ld a, h
+-	ld [wCurMapTextPtr + 1], a
+-	ret
++OaksLab_Script:
++	ld a, COOP_GYM_WATER
++	ld hl, CoopWaterGymTrainerHeaders
++	jp CoopGymScript
+ 
+ OaksLab_TextPointers:
+ 	def_text_pointers
+-	dw_const OaksLabRivalText,                    TEXT_OAKSLAB_RIVAL
+-	dw_const OaksLabCharmanderPokeBallText,       TEXT_OAKSLAB_CHARMANDER_POKE_BALL
+-	dw_const OaksLabSquirtlePokeBallText,         TEXT_OAKSLAB_SQUIRTLE_POKE_BALL
+-	dw_const OaksLabBulbasaurPokeBallText,        TEXT_OAKSLAB_BULBASAUR_POKE_BALL
+-	dw_const OaksLabOak1Text,                     TEXT_OAKSLAB_OAK1
+-	dw_const OaksLabPokedexText,                  TEXT_OAKSLAB_POKEDEX1
+-	dw_const OaksLabPokedexText,                  TEXT_OAKSLAB_POKEDEX2
+-	dw_const OaksLabOak2Text,                     TEXT_OAKSLAB_OAK2
+-	dw_const OaksLabGirlText,                     TEXT_OAKSLAB_GIRL
+-	dw_const OaksLabScientistText,                TEXT_OAKSLAB_SCIENTIST1
+-	dw_const OaksLabScientistText,                TEXT_OAKSLAB_SCIENTIST2
+-	dw_const OaksLabOakDontGoAwayYetText,         TEXT_OAKSLAB_OAK_DONT_GO_AWAY_YET
+-	dw_const OaksLabRivalIllTakeThisOneText,      TEXT_OAKSLAB_RIVAL_ILL_TAKE_THIS_ONE
+-	dw_const OaksLabRivalReceivedMonText,         TEXT_OAKSLAB_RIVAL_RECEIVED_MON
+-	dw_const OaksLabRivalIllTakeYouOnText,        TEXT_OAKSLAB_RIVAL_ILL_TAKE_YOU_ON
+-	dw_const OaksLabRivalSmellYouLaterText,       TEXT_OAKSLAB_RIVAL_SMELL_YOU_LATER
+-	dw_const OaksLabRivalFedUpWithWaitingText,    TEXT_OAKSLAB_RIVAL_FED_UP_WITH_WAITING
+-	dw_const OaksLabOakChooseMonText,             TEXT_OAKSLAB_OAK_CHOOSE_MON
+-	dw_const OaksLabRivalWhatAboutMeText,         TEXT_OAKSLAB_RIVAL_WHAT_ABOUT_ME
+-	dw_const OaksLabOakBePatientText,             TEXT_OAKSLAB_OAK_BE_PATIENT
+-	dw_const OaksLabRivalGrampsText,              TEXT_OAKSLAB_RIVAL_GRAMPS
+-	dw_const OaksLabRivalWhatDidYouCallMeForText, TEXT_OAKSLAB_RIVAL_WHAT_DID_YOU_CALL_ME_FOR
+-	dw_const OaksLabOakIHaveARequestText,         TEXT_OAKSLAB_OAK_I_HAVE_A_REQUEST
+-	dw_const OaksLabOakMyInventionPokedexText,    TEXT_OAKSLAB_OAK_MY_INVENTION_POKEDEX
+-	dw_const OaksLabOakGotPokedexText,            TEXT_OAKSLAB_OAK_GOT_POKEDEX
+-	dw_const OaksLabOakThatWasMyDreamText,        TEXT_OAKSLAB_OAK_THAT_WAS_MY_DREAM
+-	dw_const OaksLabRivalLeaveItAllToMeText,      TEXT_OAKSLAB_RIVAL_LEAVE_IT_ALL_TO_ME
+-
+-OaksLab_TextPointers2:
+-	dw OaksLabRivalText
+-	dw OaksLabCharmanderPokeBallText
+-	dw OaksLabSquirtlePokeBallText
+-	dw OaksLabBulbasaurPokeBallText
+-	dw OaksLabOak1Text
+-	dw OaksLabPokedexText
+-	dw OaksLabPokedexText
+-	dw OaksLabOak2Text
+-	dw OaksLabGirlText
+-	dw OaksLabScientistText
+-	dw OaksLabScientistText
+-
+-OaksLabRivalText:
+-	text_asm
+-	CheckEvent EVENT_FOLLOWED_OAK_INTO_LAB_2
+-	jr nz, .beforeChooseMon
+-	ld hl, .GrampsIsntAroundText
+-	call PrintText
+-	jr .done
+-.beforeChooseMon
+-	CheckEventReuseA EVENT_GOT_STARTER
+-	jr nz, .afterChooseMon
+-	ld hl, .GoAheadAndChooseText
+-	call PrintText
+-	jr .done
+-.afterChooseMon
+-	ld hl, .MyPokemonLooksStrongerText
+-	call PrintText
+-.done
+-	jp TextScriptEnd
+-
+-.GrampsIsntAroundText:
+-	text_far _OaksLabRivalGrampsIsntAroundText
+-	text_end
+-
+-.GoAheadAndChooseText:
+-	text_far _OaksLabRivalGoAheadAndChooseText
+-	text_end
+-
+-.MyPokemonLooksStrongerText:
+-	text_far _OaksLabRivalMyPokemonLooksStrongerText
+-	text_end
+-
+-OaksLabCharmanderPokeBallText:
+-	text_asm
+-	ld a, STARTER2
+-	ld [wRivalStarterTemp], a
+-	ld a, OAKSLAB_SQUIRTLE_POKE_BALL
+-	ld [wRivalStarterBallSpriteIndex], a
+-	ld a, STARTER1
+-	ld b, OAKSLAB_CHARMANDER_POKE_BALL
+-	jr OaksLabSelectedPokeBallScript
+-
+-OaksLabSquirtlePokeBallText:
+-	text_asm
+-	ld a, STARTER3
+-	ld [wRivalStarterTemp], a
+-	ld a, OAKSLAB_BULBASAUR_POKE_BALL
+-	ld [wRivalStarterBallSpriteIndex], a
+-	ld a, STARTER2
+-	ld b, OAKSLAB_SQUIRTLE_POKE_BALL
+-	jr OaksLabSelectedPokeBallScript
+-
+-OaksLabBulbasaurPokeBallText:
+-	text_asm
+-	ld a, STARTER1
+-	ld [wRivalStarterTemp], a
+-	ld a, OAKSLAB_CHARMANDER_POKE_BALL
+-	ld [wRivalStarterBallSpriteIndex], a
+-	ld a, STARTER3
+-	ld b, OAKSLAB_BULBASAUR_POKE_BALL
++	dw_const CoopPartnerText,          TEXT_COOPWATERGYM_PARTNER
++	dw_const CoopWaterGymApprenticeText, TEXT_COOPWATERGYM_APPRENTICE
++	dw_const CoopWaterGymLeaderText,     TEXT_COOPWATERGYM_LEADER
++	dw_const CoopGymRewardText,        TEXT_COOPWATERGYM_REWARD
++	dw_const CoopNewsText,             TEXT_COOPWATERGYM_NEWS
++	ASSERT TEXT_COOPWATERGYM_REWARD == TEXT_COOPGYM_REWARD
++	ASSERT TEXT_COOPWATERGYM_NEWS == TEXT_COOPGYM_NEWS
+ 
+-OaksLabSelectedPokeBallScript:
+-	ld [wCurPartySpecies], a
+-	ld [wPokedexNum], a
+-	ld a, b
+-	ld [wSpriteIndex], a
+-	CheckEvent EVENT_GOT_STARTER
+-	jp nz, OaksLabLastMonScript
+-	CheckEventReuseA EVENT_OAK_ASKED_TO_CHOOSE_MON
+-	jr nz, OaksLabShowPokeBallPokemonScript
+-	ld hl, OaksLabThoseArePokeBallsText
+-	call PrintText
+-	jp TextScriptEnd
+-
+-OaksLabThoseArePokeBallsText:
+-	text_far _OaksLabThoseArePokeBallsText
+-	text_end
+-
+-OaksLabShowPokeBallPokemonScript:
+-	ld a, OAKSLAB_OAK1
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITESTATEDATA1_FACINGDIRECTION
+-	ldh [hSpriteDataOffset], a
+-	call GetPointerWithinSpriteStateData1
+-	ld [hl], SPRITE_FACING_DOWN
+-	ld a, OAKSLAB_RIVAL
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITESTATEDATA1_FACINGDIRECTION
+-	ldh [hSpriteDataOffset], a
+-	call GetPointerWithinSpriteStateData1
+-	ld [hl], SPRITE_FACING_RIGHT
+-	ld hl, wStatusFlags5
+-	set BIT_NO_TEXT_DELAY, [hl]
+-	predef StarterDex
+-	ld hl, wStatusFlags5
+-	res BIT_NO_TEXT_DELAY, [hl]
+-	call ReloadMapData
+-	ld c, 10
+-	call DelayFrames
+-	ld a, [wSpriteIndex]
+-	cp OAKSLAB_CHARMANDER_POKE_BALL
+-	jr z, OaksLabYouWantCharmanderText
+-	cp OAKSLAB_SQUIRTLE_POKE_BALL
+-	jr z, OaksLabYouWantSquirtleText
+-	jr OaksLabYouWantBulbasaurText
+-
+-OaksLabYouWantCharmanderText:
+-	ld hl, .Text
+-	jr OaksLabMonChoiceMenu
+-.Text:
+-	text_far _OaksLabYouWantCharmanderText
+-	text_end
+-
+-OaksLabYouWantSquirtleText:
+-	ld hl, .Text
+-	jr OaksLabMonChoiceMenu
+-.Text:
+-	text_far _OaksLabYouWantSquirtleText
+-	text_end
+-
+-OaksLabYouWantBulbasaurText:
+-	ld hl, .Text
+-	jr OaksLabMonChoiceMenu
+-.Text:
+-	text_far _OaksLabYouWantBulbasaurText
+-	text_end
+-
+-OaksLabMonChoiceMenu:
+-	call PrintText
+-	ld a, $1
+-	ld [wDoNotWaitForButtonPressAfterDisplayingText], a
+-	call YesNoChoice ; yes/no menu
+-	ld a, [wCurrentMenuItem]
+-	and a
+-	jr nz, OaksLabMonChoiceEnd
+-	ld a, [wCurPartySpecies]
+-	ld [wPlayerStarter], a
+-	ld [wNamedObjectIndex], a
+-	call GetMonName
+-	ld a, [wSpriteIndex]
+-	cp OAKSLAB_CHARMANDER_POKE_BALL
+-	jr nz, .not_charmander
+-	ld a, TOGGLE_STARTER_BALL_1
+-	jr .continue
+-.not_charmander
+-	cp OAKSLAB_SQUIRTLE_POKE_BALL
+-	jr nz, .not_squirtle
+-	ld a, TOGGLE_STARTER_BALL_2
+-	jr .continue
+-.not_squirtle
+-	ld a, TOGGLE_STARTER_BALL_3
+-.continue
+-	ld [wToggleableObjectIndex], a
+-	predef HideObject
+-	ld a, $1
+-	ld [wDoNotWaitForButtonPressAfterDisplayingText], a
+-	ld hl, OaksLabMonEnergeticText
+-	call PrintText
+-	ld hl, OaksLabReceivedMonText
+-	call PrintText
+-	xor a ; PLAYER_PARTY_DATA
+-	ld [wMonDataLocation], a
+-	ld a, 5
+-	ld [wCurEnemyLevel], a
+-	ld a, [wCurPartySpecies]
+-	ld [wPokedexNum], a
+-	call AddPartyMon
+-	ld hl, wStatusFlags4
+-	set BIT_GOT_STARTER, [hl]
+-	ld a, PAD_SELECT | PAD_START | PAD_CTRL_PAD
+-	ld [wJoyIgnore], a
+-	ld a, SCRIPT_OAKSLAB_CHOSE_STARTER_SCRIPT
+-	ld [wOaksLabCurScript], a
+-OaksLabMonChoiceEnd:
+-	jp TextScriptEnd
+-
+-OaksLabMonEnergeticText:
+-	text_far _OaksLabMonEnergeticText
+-	text_end
+-
+-OaksLabReceivedMonText:
+-	text_far _OaksLabReceivedMonText
+-	sound_get_key_item
+-	text_end
+-
+-OaksLabLastMonScript:
+-	ld a, OAKSLAB_OAK1
+-	ldh [hSpriteIndex], a
+-	ld a, SPRITESTATEDATA1_FACINGDIRECTION
+-	ldh [hSpriteDataOffset], a
+-	call GetPointerWithinSpriteStateData1
+-	ld [hl], SPRITE_FACING_DOWN
+-	ld hl, OaksLabLastMonText
+-	call PrintText
+-	jp TextScriptEnd
+-
+-OaksLabLastMonText:
+-	text_far _OaksLabLastMonText
+-	text_end
+-
+-OaksLabOak1Text:
+-	text_asm
+-	CheckEvent EVENT_PALLET_AFTER_GETTING_POKEBALLS
+-	jr nz, .already_got_poke_balls
+-	ld hl, wPokedexOwned
+-	ld b, wPokedexOwnedEnd - wPokedexOwned
+-	call CountSetBits
+-	ld a, [wNumSetBits]
+-	cp 2
+-	jr c, .check_for_poke_balls
+-	CheckEvent EVENT_GOT_POKEDEX
+-	jr z, .check_for_poke_balls
+-.already_got_poke_balls
+-	ld hl, .HowIsYourPokedexComingText
+-	call PrintText
+-	ld a, $1
+-	ld [wDoNotWaitForButtonPressAfterDisplayingText], a
+-	predef DisplayDexRating
+-	jp .done
+-.check_for_poke_balls
+-	ld b, POKE_BALL
+-	call IsItemInBag
+-	jr nz, .come_see_me_sometimes
+-	CheckEvent EVENT_BEAT_ROUTE22_RIVAL_1ST_BATTLE
+-	jr nz, .give_poke_balls
+-	CheckEvent EVENT_GOT_POKEDEX
+-	jr nz, .mon_around_the_world
+-	CheckEventReuseA EVENT_BATTLED_RIVAL_IN_OAKS_LAB
+-	jr nz, .check_got_parcel
+-	ld a, [wStatusFlags4]
+-	bit BIT_GOT_STARTER, a
+-	jr nz, .already_got_pokemon
+-	ld hl, .WhichPokemonDoYouWantText
+-	call PrintText
+-	jr .done
+-.already_got_pokemon
+-	ld hl, .YourPokemonCanFightText
+-	call PrintText
+-	jr .done
+-.check_got_parcel
+-	ld b, OAKS_PARCEL
+-	call IsItemInBag
+-	jr nz, .got_parcel
+-	ld hl, .RaiseYourYoungPokemonText
+-	call PrintText
+-	jr .done
+-.got_parcel
+-	ld hl, .DeliverParcelText
+-	call PrintText
+-	call OaksLabScript_RemoveParcel
+-	ld a, SCRIPT_OAKSLAB_RIVAL_ARRIVES_AT_OAKS_REQUEST
+-	ld [wOaksLabCurScript], a
+-	jr .done
+-.mon_around_the_world
+-	ld hl, .PokemonAroundTheWorldText
+-	call PrintText
+-	jr .done
+-.give_poke_balls
+-	CheckAndSetEvent EVENT_GOT_POKEBALLS_FROM_OAK
+-	jr nz, .come_see_me_sometimes
+-	lb bc, POKE_BALL, 5
+-	call GiveItem
+-	ld hl, .GivePokeballsText
+-	call PrintText
+-	jr .done
+-.come_see_me_sometimes
+-	ld hl, .ComeSeeMeSometimesText
+-	call PrintText
+-.done
+-	jp TextScriptEnd
+-
+-.WhichPokemonDoYouWantText:
+-	text_far _OaksLabOak1WhichPokemonDoYouWantText
+-	text_end
+-
+-.YourPokemonCanFightText:
+-	text_far _OaksLabOak1YourPokemonCanFightText
+-	text_end
+-
+-.RaiseYourYoungPokemonText:
+-	text_far _OaksLabOak1RaiseYourYoungPokemonText
+-	text_end
+-
+-.DeliverParcelText:
+-	text_far _OaksLabOak1DeliverParcelText
+-	sound_get_key_item
+-	text_far _OaksLabOak1ParcelThanksText
+-	text_end
+-
+-.PokemonAroundTheWorldText:
+-	text_far _OaksLabOak1PokemonAroundTheWorldText
+-	text_end
+-
+-.GivePokeballsText:
+-	text_far _OaksLabOak1ReceivedPokeballsText
+-	sound_get_key_item
+-	text_far _OaksLabGivePokeballsExplanationText
+-	text_end
+-
+-.ComeSeeMeSometimesText:
+-	text_far _OaksLabOak1ComeSeeMeSometimesText
+-	text_end
+-
+-.HowIsYourPokedexComingText:
+-	text_far _OaksLabOak1HowIsYourPokedexComingText
+-	text_end
+-
+-OaksLabPokedexText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabPokedexText
+-	text_end
+-
+-OaksLabOak2Text:
+-	text_far _OaksLabOak2Text
+-	text_end
+-
+-OaksLabGirlText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabGirlText
+-	text_end
+-
+-OaksLabRivalFedUpWithWaitingText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabRivalFedUpWithWaitingText
+-	text_end
+-
+-OaksLabOakChooseMonText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabOakChooseMonText
+-	text_end
+-
+-OaksLabRivalWhatAboutMeText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabRivalWhatAboutMeText
+-	text_end
+-
+-OaksLabOakBePatientText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabOakBePatientText
+-	text_end
+-
+-OaksLabOakDontGoAwayYetText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabOakDontGoAwayYetText
+-	text_end
+-
+-OaksLabRivalIllTakeThisOneText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabRivalIllTakeThisOneText
+-	text_end
+-
+-OaksLabRivalReceivedMonText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabRivalReceivedMonText
+-	sound_get_key_item
+-	text_end
++CoopWaterGymTrainerHeaders:
++	def_trainers 2 ; the apprentice is object 2
++CoopWaterGymApprenticeHeader: ; they only fight when spoken to, as battles can't be healed
++	trainer EVENT_BEAT_WATER_APPRENTICE, 0, CoopWaterGymApprenticeBattleText, CoopWaterGymApprenticeEndBattleText, CoopGymApprenticeAfterBattleText
++CoopWaterGymLeaderHeader:
++	trainer EVENT_BEAT_WATER_LEADER, 0, CoopWaterGymLeaderBattleText, CoopWaterGymLeaderEndBattleText, CoopGymLeaderAfterBattleText
++	db -1 ; end
+ 
+-OaksLabRivalIllTakeYouOnText:
+-	text_asm
+-	ld hl, .Text
+-	call PrintText
+-	jp TextScriptEnd
++CoopWaterGymApprenticeBattleText:
++	text "Beat me, and I'll"
++	line "unlock MISTY's"
++	cont "door for your"
++	cont "partner!"
++	done
+ 
+-.Text:
+-	text_far _OaksLabRivalIllTakeYouOnText
+-	text_end
++CoopWaterGymApprenticeEndBattleText:
++	text "Glub..."
++	prompt
+ 
+-OaksLabRivalIPickedTheWrongPokemonText:
+-	text_far _OaksLabRivalIPickedTheWrongPokemonText
+-	text_end
++CoopWaterGymLeaderBattleText:
++	text "Hi, I'm MISTY of"
++	line "the WATER GYM!"
++	para "My policy is an"
++	line "all-out offensive!"
++	done
+ 
+-OaksLabRivalAmIGreatOrWhatText:
+-	text_far _OaksLabRivalAmIGreatOrWhatText
+-	text_end
++CoopWaterGymLeaderEndBattleText:
++	text "Wow! You're too"
++	line "much!"
++	prompt
+ 
+-OaksLabRivalSmellYouLaterText:
++CoopWaterGymApprenticeText:
+ 	text_asm
+-	ld hl, .Text
+-	call PrintText
++	ld hl, CoopWaterGymApprenticeHeader
++	call TalkToTrainer
+ 	jp TextScriptEnd
+ 
+-.Text:
+-	text_far _OaksLabRivalSmellYouLaterText
+-	text_end
+-
+-OaksLabRivalGrampsText:
+-	text_far _OaksLabRivalGrampsText
+-	text_end
+-
+-OaksLabRivalWhatDidYouCallMeForText:
+-	text_far _OaksLabRivalWhatDidYouCallMeForText
+-	text_end
+-
+-OaksLabOakIHaveARequestText:
+-	text_far _OaksLabOakIHaveARequestText
+-	text_end
+-
+-OaksLabOakMyInventionPokedexText:
+-	text_far _OaksLabOakMyInventionPokedexText
+-	text_end
+-
+-OaksLabOakGotPokedexText:
+-	text_far _OaksLabOakGotPokedexText
+-	sound_get_key_item
+-	text_end
+-
+-OaksLabOakThatWasMyDreamText:
+-	text_far _OaksLabOakThatWasMyDreamText
+-	text_end
+-
+-OaksLabRivalLeaveItAllToMeText:
+-	text_far _OaksLabRivalLeaveItAllToMeText
+-	text_end
+-
+-OaksLabScientistText:
++CoopWaterGymLeaderText:
+ 	text_asm
+-	ld hl, .Text
+-	call PrintText
++	call CoopGymSetLeaderMusic
++	ld hl, CoopWaterGymLeaderHeader
++	call TalkToTrainer
+ 	jp TextScriptEnd
+-
+-.Text:
+-	text_far _OaksLabScientistText
+-	text_end
 diff --git a/scripts/PalletTown.asm b/scripts/PalletTown.asm
-index b2845fe..d1f2c02 100644
+index b2845fe..9c0b5af 100644
 --- a/scripts/PalletTown.asm
 +++ b/scripts/PalletTown.asm
-@@ -1,216 +1,20 @@
+@@ -1,216 +1,81 @@
 -PalletTown_Script:
 -	CheckEvent EVENT_GOT_POKEBALLS_FROM_OAK
 -	jr z, .next
@@ -1425,19 +4011,18 @@ index b2845fe..d1f2c02 100644
 -	ld [wNPCMovementScriptPointerTableNum], a
 -	ldh a, [hLoadedROMBank]
 -	ld [wNPCMovementScriptBank], a
--
++; The first area.
+ 
 -	; trigger the next script
 -	ld a, SCRIPT_PALLETTOWN_PLAYER_FOLLOWS_OAK
 -	ld [wPalletTownCurScript], a
 -	ret
-+; The field outside the starter building.
- 
+-
 -PalletTownPlayerFollowsOakScript:
 -	ld a, [wNPCMovementScriptPointerTableNum]
 -	and a ; is the movement script over?
 -	ret nz
-+DEF SCRIPT_PALLETTOWN_DAISY EQU 0 ; unused, but Oak's Lab refers to it
- 
+-
 -	; trigger the next script
 -	ld a, SCRIPT_PALLETTOWN_DAISY
 -	ld [wPalletTownCurScript], a
@@ -1460,9 +4045,22 @@ index b2845fe..d1f2c02 100644
 -	ret z
 -	SetEvent EVENT_PALLET_AFTER_GETTING_POKEBALLS_2
 -PalletTownNoopScript:
--	ret
 +PalletTown_Script:
-+	jp EnableAutoTextBoxDrawing
++	call CoopMapScript
++	call .updateGuard
++	ld d, TEXT_COOPFIELD_NEWS
++	jp CoopCheckNews
++
++; The guard blocks the door of the Pokémon Center, and steps aside later.
++.updateGuard
++	call CoopCheckGate
++	ld a, COOPFIELD_GUARD_X + 4
++	jr c, .gotX
++	inc a
++.gotX
++	ASSERT COOPFIELD_GUARD == 2
++	ld [wSprite02StateData2MapX], a
+ 	ret
  
  PalletTown_TextPointers:
  	def_text_pointers
@@ -1475,7 +4073,16 @@ index b2845fe..d1f2c02 100644
 -	dw_const PalletTownRivalsHouseSignText,  TEXT_PALLETTOWN_RIVALSHOUSE_SIGN
 -
 -PalletTownOakText:
--	text_asm
++	dw_const CoopPartnerText,           TEXT_COOPFIELD_PARTNER
++	dw_const CoopFieldGuardText,        TEXT_COOPFIELD_GUARD
++	dw_const CoopFieldSignText,         TEXT_COOPFIELD_SIGN
++	dw_const CoopFieldGrassGymSignText, TEXT_COOPFIELD_GRASS_GYM_SIGN
++	dw_const CoopFieldFireGymSignText,  TEXT_COOPFIELD_FIRE_GYM_SIGN
++	dw_const CoopFieldWaterGymSignText, TEXT_COOPFIELD_WATER_GYM_SIGN
++	dw_const CoopNewsText,              TEXT_COOPFIELD_NEWS
++
++CoopFieldGuardText:
+ 	text_asm
 -	ld a, [wOakWalkedToPlayer]
 -	and a
 -	jr nz, .next
@@ -1486,9 +4093,14 @@ index b2845fe..d1f2c02 100644
 -.next
 -	ld hl, .ItsUnsafeText
 -.done
--	call PrintText
--	jp TextScriptEnd
--
++	call CoopCheckGate
++	ld hl, .ClosedText
++	jr c, .print
++	ld hl, .OpenText
++.print
+ 	call PrintText
+ 	jp TextScriptEnd
+ 
 -.HeyWaitDontGoOutText:
 -	text_far _PalletTownOakHeyWaitDontGoOutText
 -	text_asm
@@ -1501,136 +4113,129 @@ index b2845fe..d1f2c02 100644
 -	ld a, PLAYER_DIR_DOWN
 -	ld [wPlayerMovingDirection], a
 -	jp TextScriptEnd
--
++.ClosedText:
++	text "The #MON CENTER"
++	line "is only for teams"
++	cont "with 2 GYM wins."
++
++	para "Each GYM has an"
++	line "apprentice."
++
++	para "Beat one, and that"
++	line "GYM LEADER's door"
++	cont "opens for your"
++	cont "partner."
++	done
+ 
 -.ItsUnsafeText:
 -	text_far _PalletTownOakItsUnsafeText
 -	text_end
--
++.OpenText:
++	text "2 GYM wins!"
++	line "Go right in."
+ 
 -PalletTownGirlText:
 -	text_far _PalletTownGirlText
 -	text_end
--
--PalletTownFisherText:
--	text_far _PalletTownFisherText
--	text_end
--
--PalletTownOaksLabSignText:
--	text_far _PalletTownOaksLabSignText
--	text_end
--
--PalletTownSignText:
--	text_far _PalletTownSignText
--	text_end
-+	dw_const CoopFieldPartnerText, TEXT_COOPFIELD_PARTNER
-+	dw_const CoopFieldSignText, TEXT_COOPFIELD_SIGN
- 
--PalletTownPlayersHouseSignText:
--	text_far _PalletTownPlayersHouseSignText
--	text_end
-+CoopFieldPartnerText:
-+	text "It's your partner!"
++	para "You can heal and"
++	line "trade there."
 +	done
  
--PalletTownRivalsHouseSignText:
--	text_far _PalletTownRivalsHouseSignText
+-PalletTownFisherText:
+-	text_far _PalletTownFisherText
 -	text_end
 +CoopFieldSignText:
 +	text "Choose your first"
 +	line "#MON inside!"
 +	done
+ 
+-PalletTownOaksLabSignText:
+-	text_far _PalletTownOaksLabSignText
+-	text_end
++CoopFieldGrassGymSignText:
++	text "GRASS GYM"
++	line "LEADER: ERIKA"
++	done
+ 
+-PalletTownSignText:
+-	text_far _PalletTownSignText
+-	text_end
++CoopFieldFireGymSignText:
++	text "FIRE GYM"
++	line "LEADER: BLAINE"
++	done
+ 
+-PalletTownPlayersHouseSignText:
+-	text_far _PalletTownPlayersHouseSignText
+-	text_end
++CoopFieldWaterGymSignText:
++	text "WATER GYM"
++	line "LEADER: MISTY"
++	done
+ 
+-PalletTownRivalsHouseSignText:
+-	text_far _PalletTownRivalsHouseSignText
+-	text_end
 diff --git a/scripts/RedsHouse1F.asm b/scripts/RedsHouse1F.asm
-index a91ede8..7d63fea 100644
+index a91ede8..a2d5313 100644
 --- a/scripts/RedsHouse1F.asm
 +++ b/scripts/RedsHouse1F.asm
-@@ -1,70 +1,133 @@
-+; The co-op gym: each door opens when the *partner* beats the matching trainer.
-+; Nothing leads here yet. See scripts/RedsHouse2F.asm for the routines that both maps share.
+@@ -1,70 +1,61 @@
++; The Grass gym. See engine/coop/gym_scripts.asm.
 +
  RedsHouse1F_Script:
 -	jp EnableAutoTextBoxDrawing
-+	call EnableAutoTextBoxDrawing
-+	call CoopPublishPick
-+	call CoopPublishFlags
-+	call CoopArenaSetTrainerTeam
-+	call CoopArenaUpdateDoors
-+	ld hl, CoopArenaTrainerHeaders
-+	ld de, RedsHouse1F_ScriptPointers
-+	ld a, [wRedsHouse2FCurScript] ; the ground floor has no such variable
-+	call ExecuteCurMapScriptInTable
-+	ld [wRedsHouse2FCurScript], a
-+	ret
-+
-+RedsHouse1F_ScriptPointers:
-+	def_script_pointers
-+	dw_const CheckFightingMapTrainers,              SCRIPT_COOPARENA_DEFAULT
-+	dw_const DisplayEnemyTrainerTextAndStartBattle, SCRIPT_COOPARENA_START_BATTLE
-+	dw_const EndTrainerBattle,                      SCRIPT_COOPARENA_END_BATTLE
-+
-+CoopArenaUpdateDoors:
-+	ld hl, wCurrentMapScriptFlags
-+	bit BIT_CUR_MAP_LOADED_1, [hl]
-+	jr nz, .update
-+; Only announce a door while nothing else is going on.
-+	ld a, [wIsInBattle]
-+	and a
-+	ret nz
-+	ld a, [wRedsHouse2FCurScript]
-+	and a ; SCRIPT_COOPARENA_DEFAULT?
-+	ret nz
-+.update
-+	ld a, [wCoopPartnerFlags]
-+	ld b, a
-+	ld hl, .Doors
-+	call CoopUpdateDoors
-+	and a
-+	ret z
-+	ld a, TEXT_COOPARENA_DOOR_OPENED
-+	ldh [hTextID], a
-+	jp DisplayTextID
-+
-+.Doors:
-+	; bit, block row, open block
-+	db 1 << BIT_COOP_BEAT_TRAINER_1, 5, COOP_DOOR_OPEN_BLOCK
-+	db 1 << BIT_COOP_BEAT_TRAINER_2, 2, COOP_DOOR_OPEN_BLOCK
-+	db 0 ; end
-+
-+; Trainer 2 uses a type that our starter is strong against.
-+CoopArenaSetTrainerTeam:
-+	ld a, [wCoopMyPicks]
-+	and COOP_PICK_STARTER
-+	ld hl, .TrainerTeams
-+	ld b, 0
-+	ld c, a
-+	add hl, bc
-+	ld a, [hl]
-+	ld [wMapSpriteExtraData + (COOPARENA_TRAINER_2 - 1) * 2 + 1], a
-+	ret
-+
-+.TrainerTeams: ; parties of OPP_LASS
-+	db 5 ; no starter yet
-+	db 5 ; Charmander: Oddish and Bellsprout
-+	db 19 ; Squirtle: Growlithe and Vulpix
-+	db 20 ; Bulbasaur: Poliwag and Goldeen
++	ld a, COOP_GYM_GRASS
++	ld hl, CoopGrassGymTrainerHeaders
++	jp CoopGymScript
  
  RedsHouse1F_TextPointers:
  	def_text_pointers
 -	dw_const RedsHouse1FMomText, TEXT_REDSHOUSE1F_MOM
 -	dw_const RedsHouse1FTVText,  TEXT_REDSHOUSE1F_TV
-+	dw_const CoopArenaTrainer1Text,   TEXT_COOPARENA_TRAINER_1
-+	dw_const CoopArenaTrainer2Text,   TEXT_COOPARENA_TRAINER_2
-+	dw_const CoopArenaGoalText,       TEXT_COOPARENA_GOAL
-+	dw_const CoopArenaDoorOpenedText, TEXT_COOPARENA_DOOR_OPENED
-+
-+CoopArenaTrainerHeaders:
-+	def_trainers
-+CoopArenaTrainerHeader1:
-+	trainer EVENT_BEAT_COOP_TRAINER_1, 3, CoopArenaTrainer1BattleText, CoopArenaTrainer1EndBattleText, CoopArenaTrainerAfterBattleText
-+CoopArenaTrainerHeader2:
-+	trainer EVENT_BEAT_COOP_TRAINER_2, 2, CoopArenaTrainer2BattleText, CoopArenaTrainer2EndBattleText, CoopArenaTrainerAfterBattleText
-+	db -1 ; end
- 
+-
 -RedsHouse1FMomText:
-+CoopArenaTrainer1Text:
++	dw_const CoopPartnerText,          TEXT_COOPGRASSGYM_PARTNER
++	dw_const CoopGrassGymApprenticeText, TEXT_COOPGRASSGYM_APPRENTICE
++	dw_const CoopGrassGymLeaderText,     TEXT_COOPGRASSGYM_LEADER
++	dw_const CoopGymRewardText,        TEXT_COOPGRASSGYM_REWARD
++	dw_const CoopNewsText,             TEXT_COOPGRASSGYM_NEWS
++	ASSERT TEXT_COOPGRASSGYM_REWARD == TEXT_COOPGYM_REWARD
++	ASSERT TEXT_COOPGRASSGYM_NEWS == TEXT_COOPGYM_NEWS
++
++CoopGrassGymTrainerHeaders:
++	def_trainers 2 ; the apprentice is object 2
++CoopGrassGymApprenticeHeader: ; they only fight when spoken to, as battles can't be healed
++	trainer EVENT_BEAT_GRASS_APPRENTICE, 0, CoopGrassGymApprenticeBattleText, CoopGrassGymApprenticeEndBattleText, CoopGymApprenticeAfterBattleText
++CoopGrassGymLeaderHeader:
++	trainer EVENT_BEAT_GRASS_LEADER, 0, CoopGrassGymLeaderBattleText, CoopGrassGymLeaderEndBattleText, CoopGymLeaderAfterBattleText
++	db -1 ; end
++
++CoopGrassGymApprenticeBattleText:
++	text "Beat me, and I'll"
++	line "unlock ERIKA's"
++	cont "door for your"
++	cont "partner!"
++	done
++
++CoopGrassGymApprenticeEndBattleText:
++	text "I wilted!"
++	prompt
++
++CoopGrassGymLeaderBattleText:
++	text "Hello. I am ERIKA"
++	line "of the GRASS GYM."
++	para "Your partner"
++	line "opened my door?"
++	cont "How lovely."
++	done
++
++CoopGrassGymLeaderEndBattleText:
++	text "Oh! I concede"
++	line "defeat."
++	prompt
++
++CoopGrassGymApprenticeText:
  	text_asm
 -	ld a, [wStatusFlags4]
 -	bit BIT_GOT_STARTER, a
@@ -1641,7 +4246,7 @@ index a91ede8..7d63fea 100644
 -.heal
 -	call RedsHouse1FMomHealScript
 -.done
-+	ld hl, CoopArenaTrainerHeader1
++	ld hl, CoopGrassGymApprenticeHeader
 +	call TalkToTrainer
  	jp TextScriptEnd
  
@@ -1677,7 +4282,7 @@ index a91ede8..7d63fea 100644
 -	text_end
 -
 -RedsHouse1FTVText:
-+CoopArenaTrainer2Text:
++CoopGrassGymLeaderText:
  	text_asm
 -	ld a, [wSpritePlayerStateData1FacingDirection]
 -	cp SPRITE_FACING_UP
@@ -1686,82 +4291,42 @@ index a91ede8..7d63fea 100644
 -	ld hl, .StandByMeMovieText
 -.got_text
 -	call PrintText
-+	ld hl, CoopArenaTrainerHeader2
++	call CoopGymSetLeaderMusic
++	ld hl, CoopGrassGymLeaderHeader
 +	call TalkToTrainer
  	jp TextScriptEnd
- 
+-
 -.StandByMeMovieText:
 -	text_far _RedsHouse1FTVStandByMeMovieText
 -	text_end
-+CoopArenaTrainer1BattleText:
-+	text "Beat me to open"
-+	line "your partner's"
-+	cont "first door!"
-+	done
-+
-+CoopArenaTrainer1EndBattleText:
-+	text "Bugs hate"
-+	line "fire!"
-+	prompt
-+
-+CoopArenaTrainer2BattleText:
-+	text "Your partner got"
-+	line "you in here? Now"
-+	cont "return the favor!"
-+	done
-+
-+CoopArenaTrainer2EndBattleText:
-+	text "My team was the"
-+	line "wrong type!"
-+	prompt
-+
-+CoopArenaTrainerAfterBattleText:
-+	text "That opened a"
-+	line "door for your"
-+	cont "partner."
-+	done
-+
-+CoopArenaDoorOpenedText:
-+	text "Your partner"
-+	line "opened a door!"
-+	done
-+
-+CoopArenaGoalText:
-+	text "You made it!"
-+	line "Teamwork wins!"
-+	done
- 
+-
 -.WrongSideText:
 -	text_far _RedsHouse1FTVWrongSideText
 -	text_end
 diff --git a/scripts/RedsHouse2F.asm b/scripts/RedsHouse2F.asm
-index 9b2575b..66605e6 100644
+index 9b2575b..28e8c58 100644
 --- a/scripts/RedsHouse2F.asm
 +++ b/scripts/RedsHouse2F.asm
-@@ -1,27 +1,456 @@
+@@ -1,27 +1,330 @@
 +; The starter building. It replaces Red's bedroom, so that a new game starts here.
 +;
 +; Lobby:        the door opens once the partner is connected and in the game.
 +; Starter room: the two players must choose different Pokémon. The exit to the
 +;               field opens for a player who has one.
 +
-+DEF COOP_DOOR_CLOSED_BLOCK EQU $24
-+DEF COOP_DOOR_OPEN_BLOCK   EQU $05
-+DEF COOP_DOOR_EXIT_BLOCK   EQU $04 ; open, with a mat
-+
  RedsHouse2F_Script:
- 	call EnableAutoTextBoxDrawing
+-	call EnableAutoTextBoxDrawing
 -	ld hl, RedsHouse2F_ScriptPointers
 -	ld a, [wRedsHouse2FCurScript]
 -	jp CallFunctionInTable
-+	call CoopPublishPick
-+	call CoopPublishFlags
++	call CoopMapScript
 +	call CoopStartUpdateBalls
 +	call .getOpenDoors
 +	ld hl, .Doors
 +	call CoopUpdateDoors
 +	bit BIT_COOP_LOBBY_DOOR, a
-+	ret z ; the exit needs no explanation
++	ld d, TEXT_COOPSTART_NEWS
++	jp z, CoopCheckNews ; the exit needs no explanation
 +	ld a, TEXT_COOPSTART_PARTNER_ARRIVED
 +	ldh [hTextID], a
 +	jp DisplayTextID
@@ -1813,107 +4378,13 @@ index 9b2575b..66605e6 100644
  
  RedsHouse2F_TextPointers:
  	def_text_pointers
-+	dw_const CoopStartPartnerText,        TEXT_COOPSTART_PARTNER
++	dw_const CoopPartnerText,             TEXT_COOPSTART_PARTNER
 +	dw_const CoopStartLinkGuideText,      TEXT_COOPSTART_LINK_GUIDE
 +	dw_const CoopStartBall1Text,          TEXT_COOPSTART_BALL_1
 +	dw_const CoopStartBall2Text,          TEXT_COOPSTART_BALL_2
 +	dw_const CoopStartBall3Text,          TEXT_COOPSTART_BALL_3
 +	dw_const CoopStartPartnerArrivedText, TEXT_COOPSTART_PARTNER_ARRIVED
-+
-+; Show the doors in b as open, and the others in table hl as closed. Returns the
-+; doors that changed in a, or 0 if the map was only just loaded.
-+CoopUpdateDoors:
-+	push hl
-+	ld hl, wCurrentMapScriptFlags
-+	bit BIT_CUR_MAP_LOADED_1, [hl]
-+	res BIT_CUR_MAP_LOADED_1, [hl]
-+	pop hl
-+	ld a, 0
-+	jr nz, .show
-+	ld a, [wCoopDoorsShown]
-+	xor b
-+	ret z
-+	push af
-+	push bc
-+	ld a, SFX_GO_INSIDE
-+	call PlaySound
-+	pop bc
-+	pop af
-+.show
-+	push af ; the doors that changed
-+	ld a, b
-+	ld [wCoopDoorsShown], a
-+.loop
-+	ld a, [hli]
-+	and a
-+	jr z, .done
-+	ld d, a
-+	ld a, [hli]
-+	ld b, a
-+	ld c, 2 ; every door is in the middle column
-+	ld a, [wCoopDoorsShown]
-+	and d
-+	ld a, [hli]
-+	jr nz, .gotBlock
-+	ld a, COOP_DOOR_CLOSED_BLOCK
-+.gotBlock
-+	ld [wNewTileBlockID], a
-+	push hl
-+	predef ReplaceTileBlock
-+	pop hl
-+	jr .loop
-+.done
-+	pop af
-+	ret
-+
-+; Publish the starter we own.
-+CoopPublishPick:
-+	ld a, [wPlayerStarter]
-+	ld b, 0
-+	and a
-+	jr z, .gotPick
-+	inc b
-+	ASSERT COOP_STARTER_CHARMANDER == 1
-+	cp CHARMANDER
-+	jr z, .gotPick
-+	inc b
-+	ASSERT COOP_STARTER_SQUIRTLE == 2
-+	cp SQUIRTLE
-+	jr z, .gotPick
-+	inc b
-+	ASSERT COOP_STARTER_BULBASAUR == 3
-+.gotPick
-+	ld a, [wCoopMyPicks]
-+	and COOP_PICK_SEQUENCE
-+	or b
-+	inc b
-+	dec b
-+	jr z, .notFinal
-+	set BIT_COOP_PICK_FINAL, a
-+.notFinal
-+	ld [wCoopMyPicks], a
-+	ret
-+
-+; Publish our progress, and remember the partner's.
-+CoopPublishFlags:
-+	ld b, 0
-+	CheckEvent EVENT_BEAT_COOP_TRAINER_1
-+	jr z, .notTrainer1
-+	set BIT_COOP_BEAT_TRAINER_1, b
-+.notTrainer1
-+	CheckEvent EVENT_BEAT_COOP_TRAINER_2
-+	jr z, .notTrainer2
-+	set BIT_COOP_BEAT_TRAINER_2, b
-+.notTrainer2
-+	ld a, b
-+	ld [wCoopMyFlags], a
-+	ld a, 1
-+	ld [wCoopActive], a
-+	ld hl, wCoopPartnerFlags
-+	ld a, [wCoopPartnerLive]
-+	or [hl]
-+	ld [hl], a
-+	ret
++	dw_const CoopNewsText,                TEXT_COOPSTART_NEWS
 +
 +; Hide the Poké Balls that are gone.
 +CoopStartUpdateBalls:
@@ -1939,15 +4410,6 @@ index 9b2575b..66605e6 100644
 +	ld l, a
 +	ld h, HIGH(wSpritePlayerStateData2MapY)
 +	ld [hl], 0 ; always off screen
-+	ret
-+
-+; Return nz if the partner is connected and in the game.
-+CoopPartnerReady:
-+	ld a, [wCoopAlive]
-+	and a
-+	ret z
-+	ld a, [wCoopPartnerActive]
-+	and a
 +	ret
 +
 +; Return z if both players own the same starter. This takes two save files that
@@ -2042,10 +4504,6 @@ index 9b2575b..66605e6 100644
 +	xor a
 +	ret
 +
-+CoopStartPartnerText:
-+	text "It's your partner!"
-+	done
-+
 +CoopStartPartnerArrivedText:
 +	text "Your partner is"
 +	line "here! The door"
@@ -2130,23 +4588,9 @@ index 9b2575b..66605e6 100644
 +
 +	call .getSpecies
 +	ld [wPlayerStarter], a
-+	ld [wCurPartySpecies], a
-+	ld a, 15
-+	ld [wCurEnemyLevel], a
-+	ld a, $10 ; player's party, without asking for a nickname
-+	ld [wMonDataLocation], a
-+	call AddPartyMon
-+	xor a
-+	ld [wMonDataLocation], a
-+	call .getName
-+	ld hl, wNameBuffer
-+	ld de, wPartyMon1Nick
-+	ld bc, NAME_LENGTH
-+	call CopyData
++	call CoopGiveMon
 +	call CoopPublishPick
 +	call CoopStartUpdateBalls
-+	call .getSpecies
-+	call PlayCry
 +	ld hl, .GotText
 +.print
 +	call PrintText
@@ -2211,4 +4655,149 @@ index 9b2575b..66605e6 100644
 +.AlreadyChoseText:
 +	text "You already have"
 +	line "your #MON."
++	done
+diff --git a/scripts/ViridianPokecenter.asm b/scripts/ViridianPokecenter.asm
+index 37d39ff..aca07f1 100644
+--- a/scripts/ViridianPokecenter.asm
++++ b/scripts/ViridianPokecenter.asm
+@@ -1,24 +1,125 @@
++; The Pokémon Center between the first two areas.
++
+ ViridianPokecenter_Script:
+-	call Serial_TryEstablishingExternallyClockedConnection
+-	jp EnableAutoTextBoxDrawing
++	call CoopMapScript
++	ld d, TEXT_COOPCENTER_NEWS
++	jp CoopCheckNews
+ 
+ ViridianPokecenter_TextPointers:
+ 	def_text_pointers
+-	dw_const ViridianPokecenterNurseText,            TEXT_VIRIDIANPOKECENTER_NURSE
+-	dw_const ViridianPokecenterGentlemanText,        TEXT_VIRIDIANPOKECENTER_GENTLEMAN
+-	dw_const ViridianPokecenterCooltrainerMText,     TEXT_VIRIDIANPOKECENTER_COOLTRAINER_M
+-	dw_const ViridianPokecenterLinkReceptionistText, TEXT_VIRIDIANPOKECENTER_LINK_RECEPTIONIST
++	dw_const CoopPartnerText,         TEXT_COOPCENTER_PARTNER
++	dw_const CoopCenterNurseText,     TEXT_COOPCENTER_NURSE
++	dw_const CoopCenterTradeDeskText, TEXT_COOPCENTER_TRADE_DESK
++	dw_const CoopCenterGentlemanText, TEXT_COOPCENTER_GENTLEMAN
++	dw_const CoopNewsText,            TEXT_COOPCENTER_NEWS
+ 
+-ViridianPokecenterNurseText:
++CoopCenterNurseText:
+ 	script_pokecenter_nurse
+ 
+-ViridianPokecenterGentlemanText:
+-	text_far _ViridianPokecenterGentlemanText
+-	text_end
++CoopCenterGentlemanText:
++	text "The left door goes"
++	line "back to the GYMs."
++
++	para "The right door"
++	line "leads to the next"
++	cont "area!"
++	done
++
++DEF COOP_TRADE_SETTLE_FRAMES EQU 40
++
++CoopCenterTradeDeskText:
++	text_asm
++	ld hl, .WelcomeText
++	call PrintText
++	call CoopPartnerReady
++	ld hl, .NotConnectedText
++	jp z, .print
++	ld hl, .AskText
++	call PrintText
++	call YesNoChoice
++	ld a, [wCurrentMenuItem]
++	and a
++	ld hl, .GoodbyeText
++	jp nz, .print
++	callfar SaveGameData
++	ld a, SFX_SAVE
++	call PlaySoundWaitForCurrent
++	call WaitForSoundToFinish
++	ld hl, .WaitingText
++	call PrintText
++
++; Wait until both of us are here. By going on only after a while, we make sure that
++; the partner has seen us too. From then on they can't cancel any more.
++	ld hl, wCoopMyFlags
++	set BIT_COOP_TRADE_READY, [hl]
++.restart
++	ld b, COOP_TRADE_SETTLE_FRAMES
++.waitLoop
++	push bc
++	call DelayFrame
++	call CoopPartnerReady
++	jr z, .linkLost
++	call Joypad
++	pop bc
++	ld a, [wCoopPartnerLive]
++	bit BIT_COOP_TRADE_READY, a
++	jr z, .partnerNotHere
++	dec b
++	jr nz, .waitLoop
++
++	callfar CoopLink_Suspend
++	ld a, LINK_STATE_START_TRADE
++	ld [wLinkState], a
++	callfar CableClub_DoBattleOrTrade
++	xor a
++	ld [wLinkState], a
++	callfar CoopLink_Resume
++	call CoopPublishFlags ; no longer ready
++	call PlayDefaultMusic
++	ld a, TRUE ; the text box is gone already
++	ld [wDoNotWaitForButtonPressAfterDisplayingText], a
++	jp TextScriptEnd
++
++.partnerNotHere
++	ldh a, [hJoyHeld]
++	bit B_PAD_B, a
++	jr z, .restart
++	ld hl, .GoodbyeText
++	jr .stopWaiting
++.linkLost
++	pop bc
++	ld hl, .NotConnectedText
++.stopWaiting
++	push hl
++	call CoopPublishFlags ; no longer ready
++	pop hl
++.print
++	call PrintText
++	jp TextScriptEnd
++
++.WelcomeText:
++	text "Welcome to the"
++	line "trade desk!"
++	prompt
++
++.AskText:
++	text "Trade with your"
++	line "partner? We'll"
++	cont "save your game"
++	cont "first."
++	done
++
++.WaitingText:
++	text "Waiting for your"
++	line "partner..."
++	cont "Hold B to stop."
++	done
+ 
+-ViridianPokecenterCooltrainerMText:
+-	text_far _ViridianPokecenterCooltrainerMText
+-	text_end
++.NotConnectedText:
++	text "Your partner"
++	line "isn't connected."
++	done
+ 
+-ViridianPokecenterLinkReceptionistText:
+-	script_cable_club_receptionist
++.GoodbyeText:
++	text "Please come again!"
 +	done

@@ -4,13 +4,24 @@ A prototype co-op game for two **original Game Boys** joined by a normal link ca
 
 1. **Lobby.** You start here for a new game or a continue. The door opens once your partner is connected and in the game.
 2. **Starter room.** Choose Charmander, Squirtle or Bulbasaur. You can't both have the same one.
-3. **Field.** Leave the building once you have a starter. There's nothing else out here yet.
+3. **First area.** Three gyms: Grass, Fire and Water. Each has an apprentice, and a leader behind a locked door.
+4. **Pokémon Center.** A guard lets you in once the two of you have beaten two different leaders. Only here can you heal and trade. Its right-hand door leads on.
+5. **Next area.** Empty so far.
 
-In the building and the field you see your partner walking around. You can walk through each other, so nobody can block a door.
+### How the gyms work
 
-The link runs in the background while you walk, battle and use menus. If the cable comes out, keep playing: it reconnects by itself when plugged back in.
+Each player has their own copy of every gym. Beating an apprentice opens that gym's leader door in your **partner's** game, not yours. A leader gives you a Pokémon of the gym's type, which you need for the apprentice who is holding up your partner.
 
-There is also a **gym**, which nothing leads to at the moment. Each player has their own copy, and beating a trainer opens a door in your **partner's** game, not yours, so the only way through is to help each other.
+For example, with Charmander (strong against Grass) and Squirtle (strong against Fire):
+
+1. Charmander beats the Fire apprentice. Blaine's door opens for Squirtle.
+2. Squirtle beats Blaine and gets Vulpix.
+3. Vulpix beats the Grass apprentice, who Squirtle can't manage alone. Erika's door opens for Charmander.
+4. Charmander beats Erika. That makes two gyms, and the Pokémon Center opens for both.
+
+Every pair of starters works out like this. If you lose, you return to the starter building with your party healed, and can try again.
+
+You see your partner walking around. You can walk through each other, so nobody can block a door. The link runs in the background while you walk, battle and use menus. If the cable comes out, keep playing: it reconnects by itself when plugged back in.
 
 ## Play on a Mac
 
@@ -34,12 +45,13 @@ Choose **NEW GAME** in both windows and pick a name. Use Start → SAVE in the g
 
 - `./play.sh --fresh` deletes both players' saves first.
 - `./play.sh --color` emulates a Game Boy Color.
+- `./play.sh --gyms` skips the menus and starts both players outside the gyms, linked, as Charmander and Squirtle. Name two others to change that: `./play.sh --gyms bulbasaur squirtle`. It always starts from the same point and leaves your normal saves alone.
 
 `setup.sh` needs macOS, the Xcode command line tools and [Homebrew](https://brew.sh).
 
 ## Play on real Game Boys
 
-Put `build/coop.gb` on two flash cartridges and connect the Game Boys with a link cable. **This is untested so far.**
+Put `build/coop.gb` on two flash cartridges and connect the Game Boys with a link cable. The link has worked between two real Game Boys.
 
 ## Change the game
 
@@ -55,8 +67,10 @@ The game code is [pokered](https://github.com/pret/pokered) plus `patches/coop.p
 |---|---|
 | `vendor/pokered/engine/coop/coop_link.asm` | The link protocol |
 | `vendor/pokered/scripts/RedsHouse2F.asm` | The starter building: lobby, starters and doors (it replaces Red's bedroom) |
-| `vendor/pokered/scripts/PalletTown.asm` | The field (it replaces Pallet Town) |
-| `vendor/pokered/scripts/RedsHouse1F.asm` | The unused gym (it replaces the ground floor of Red's house). To use it, point a warp at `REDS_HOUSE_1F, 1` |
+| `vendor/pokered/engine/coop/gym_scripts.asm` | How the gyms work, and their rewards |
+| `vendor/pokered/engine/coop/map_scripts.asm` | Shared by all maps: progress, news about the partner, doors, the two-gym rule |
+| `vendor/pokered/scripts/` | `PalletTown` is the first area, `RedsHouse1F` the Grass gym, `BluesHouse` Fire, `OaksLab` Water, `ViridianPokecenter` the Center and trade desk, `CinnabarIsland` the next area |
+| `vendor/pokered/data/trainers/parties.asm` | The trainers' Pokémon (look for "Co-op gyms") |
 | `vendor/pokered/data/maps/objects/` | Warps, signs and where the characters stand, in files of the same names |
 | `vendor/pokered/engine/coop/partner_sprite.asm` | Showing the partner |
 | `player/play.c` | The two-window player |
@@ -72,18 +86,19 @@ Choosing a starter is the one thing that needs agreement. A Game Boy announces i
 ## Test
 
 ```
-python3 linktest/test_link.py            # everything, under a minute
+python3 linktest/test_link.py            # everything, about two minutes
 python3 linktest/test_link.py blackout   # one test
 ```
 
-The tests run two emulated Game Boys with scripted players. They cover the lobby, starters and field, full playthroughs of the gym, unplugging mid-battle, flickering cables, lost interrupts, losing a battle, power cycling, and both players grabbing the same starter at once.
+The tests run two emulated Game Boys with scripted players. They cover the lobby and starters, the first area with every pair of starters, losing in every gym, the two-gym rule, healing and trading, saving, unplugging mid-battle and mid-trade, flickering cables and lost interrupts.
 
 ## Prototype limits
 
 - If two saves that weren't made together own the same starter, the lobby door stays shut until one player starts a new game.
 - Your partner freezes on your screen while you have a menu or text box open, then catches up.
 - Everyone sees themselves as Red and their partner as Blue.
-- The Cable Club (normal trading and battling) is disabled.
+- Trading uses the original trade screen, which waits forever if the cable stays out. Your game is saved just before, so you can switch off.
+- Link battles are disabled.
 
 ## Legal
 
