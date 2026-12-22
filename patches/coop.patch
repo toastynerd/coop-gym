@@ -1,0 +1,792 @@
+diff --git a/constants/coop_constants.asm b/constants/coop_constants.asm
+new file mode 100644
+index 0000000..1eb4719
+--- /dev/null
++++ b/constants/coop_constants.asm
+@@ -0,0 +1,13 @@
++; co-op link (see engine/coop/coop_link.asm)
++DEF COOP_SYNC1             EQU $A5
++DEF COOP_SYNC2             EQU $3C
++DEF COOP_VERSION           EQU $10 ; change this whenever the packet format changes
++DEF COOP_VERSION_MASK      EQU $f0
++DEF COOP_ALIVE_FRAMES      EQU 90  ; link counts as down after this long without a packet
++DEF COOP_ROLE_MIN_FRAMES   EQU 20
++DEF COOP_ROLE_RANDOM_MASK  EQU %00011111
++
++; bits of wCoopMyFlags, wCoopPartnerLive and wCoopPartnerFlags
++	const_def
++	const BIT_COOP_BEAT_TRAINER_1 ; 0
++	const BIT_COOP_BEAT_TRAINER_2 ; 1
+diff --git a/constants/event_constants.asm b/constants/event_constants.asm
+index 7f4213f..ad8cab1 100644
+--- a/constants/event_constants.asm
++++ b/constants/event_constants.asm
+@@ -772,6 +772,12 @@ DEF INDIGO_PLATEAU_EVENTS_END EQU const_value - 1
+ 	const_skip 8
+ 	const EVENT_BEAT_ARTICUNO
+ 
++; Co-op arena events
++	const_next $9F8
++	const_skip
++	const EVENT_BEAT_COOP_TRAINER_1
++	const EVENT_BEAT_COOP_TRAINER_2
++
+ ; End of events
+ 	const_next $A00
+ DEF NUM_EVENTS EQU const_value
+diff --git a/constants/map_constants.asm b/constants/map_constants.asm
+index fe0bd9f..df133f3 100644
+--- a/constants/map_constants.asm
++++ b/constants/map_constants.asm
+@@ -67,7 +67,7 @@ DEF FIRST_ROUTE_MAP EQU const_value
+ 
+ DEF FIRST_INDOOR_MAP EQU const_value
+ 	map_const REDS_HOUSE_1F,                  4,  4 ; $25
+-	map_const REDS_HOUSE_2F,                  4,  4 ; $26
++	map_const REDS_HOUSE_2F,                  5, 10 ; $26
+ 	map_const BLUES_HOUSE,                    4,  4 ; $27
+ 	map_const OAKS_LAB,                       5,  6 ; $28
+ 	end_indoor_group PALLET_TOWN
+diff --git a/data/events/hidden_events.asm b/data/events/hidden_events.asm
+index 89c7492..6fc9227 100644
+--- a/data/events/hidden_events.asm
++++ b/data/events/hidden_events.asm
+@@ -134,8 +134,6 @@ DEF ANY_FACING EQU $d0
+ 	db -1 ; end
+ 
+ 	hidden_events_for REDS_HOUSE_2F
+-	hidden_event  0,  1, OpenRedsPC, SPRITE_FACING_UP
+-	hidden_event  3,  5, PrintRedSNESText, ANY_FACING
+ 	db -1 ; end
+ 
+ 	hidden_events_for BLUES_HOUSE
+diff --git a/data/maps/headers/RedsHouse2F.asm b/data/maps/headers/RedsHouse2F.asm
+index 898fb01..7bfee9c 100644
+--- a/data/maps/headers/RedsHouse2F.asm
++++ b/data/maps/headers/RedsHouse2F.asm
+@@ -1,2 +1,2 @@
+-	map_header RedsHouse2F, REDS_HOUSE_2F, REDS_HOUSE_2
++	map_header RedsHouse2F, REDS_HOUSE_2F, GYM
+ 	end_map_header
+diff --git a/data/maps/objects/RedsHouse2F.asm b/data/maps/objects/RedsHouse2F.asm
+index 4a193d3..7e31b8f 100644
+--- a/data/maps/objects/RedsHouse2F.asm
++++ b/data/maps/objects/RedsHouse2F.asm
+@@ -1,11 +1,21 @@
++; Co-op arena. It replaces Red's bedroom, so that a new game starts here.
++	object_const_def
++	const_export COOPARENA_TRAINER_1
++	const_export COOPARENA_TRAINER_2
++	const_export COOPARENA_LINK_GUIDE
++	const_export COOPARENA_GOAL
++
+ RedsHouse2F_Object:
+-	db $a ; border block
++	db $3 ; border block
+ 
+ 	def_warp_events
+-	warp_event  7,  1, REDS_HOUSE_1F, 3
+ 
+ 	def_bg_events
+ 
+ 	def_object_events
++	object_event  4, 13, SPRITE_YOUNGSTER, STAY, DOWN, TEXT_COOPARENA_TRAINER_1, OPP_BUG_CATCHER, 1
++	object_event  4,  7, SPRITE_COOLTRAINER_F, STAY, DOWN, TEXT_COOPARENA_TRAINER_2, OPP_LASS, 5
++	object_event  7, 17, SPRITE_GYM_GUIDE, STAY, LEFT, TEXT_COOPARENA_LINK_GUIDE
++	object_event  4,  2, SPRITE_GIRL, STAY, DOWN, TEXT_COOPARENA_GOAL
+ 
+ 	def_warps_to REDS_HOUSE_2F
+diff --git a/data/maps/songs.asm b/data/maps/songs.asm
+index bb62b55..30616d5 100644
+--- a/data/maps/songs.asm
++++ b/data/maps/songs.asm
+@@ -38,7 +38,7 @@ MapSongBanks::
+ 	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_24
+ 	db MUSIC_ROUTES2, BANK(Music_Routes2) ; ROUTE_25
+ 	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; REDS_HOUSE_1F
+-	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; REDS_HOUSE_2F
++	db MUSIC_GYM, BANK(Music_Gym) ; REDS_HOUSE_2F
+ 	db MUSIC_PALLET_TOWN, BANK(Music_PalletTown) ; BLUES_HOUSE
+ 	db MUSIC_OAKS_LAB, BANK(Music_OaksLab) ; OAKS_LAB
+ 	db MUSIC_POKECENTER, BANK(Music_Pokecenter) ; VIRIDIAN_POKECENTER
+diff --git a/data/maps/special_warps.asm b/data/maps/special_warps.asm
+index 28cdbf6..bddfa1b 100644
+--- a/data/maps/special_warps.asm
++++ b/data/maps/special_warps.asm
+@@ -45,7 +45,7 @@ MACRO special_warp_spec
+ ENDM
+ 
+ NewGameWarp:
+-	special_warp_spec REDS_HOUSE_2F, 3, 6, REDS_HOUSE_2
++	special_warp_spec REDS_HOUSE_2F, 4, 18, GYM
+ TradeCenterPlayerWarp:
+ 	special_warp_spec TRADE_CENTER,  3, 4, CLUB
+ TradeCenterFriendWarp:
+diff --git a/engine/coop/coop_link.asm b/engine/coop/coop_link.asm
+new file mode 100644
+index 0000000..7da79c9
+--- /dev/null
++++ b/engine/coop/coop_link.asm
+@@ -0,0 +1,216 @@
++; Background co-op link.
++;
++; Both Game Boys run the same ROM. Each one repeats its complete co-op progress
++; forever, so nothing is ever acknowledged or resent: lost bytes, a pulled cable
++; or a stalled transfer are all repaired by a later packet.
++;
++; Arming the slave in the middle of a byte misaligns its bits, but this heals by
++; itself: each re-arm misses a bit, so it slips back into place within ~8 frames.
++;
++; The clock master sends one byte per frame from VBlank. The clock slave only
++; re-arms its port, from the serial interrupt.
++;
++; Packet: SYNC1, SYNC2, status, flags, check
++;   status = COOP_VERSION | (1 if the sender is in the co-op map/game)
++;   flags  = trainers the sender has beaten, one bit each
++;   check  = ~(status ^ flags)
++; Two identical packets in a row are required before flags are accepted, because
++; accepting a corrupt packet would permanently open a door.
++
++; Called every frame from VBlank, with interrupts disabled.
++CoopLink_VBlank::
++	ld hl, wCoopAlive
++	ld a, [hl]
++	and a
++	jr z, .searching
++	dec [hl]
++	jr nz, .transfer
++; The link has just died: forget half-received data and start searching.
++	xor a
++	ld [wCoopRoleTimer], a
++
++.searching
++; Take turns being master and slave for random periods until the two Game Boys
++; end up with opposite roles.
++	ld hl, wCoopRoleTimer
++	ld a, [hl]
++	and a
++	jr z, .switchRole
++	dec [hl]
++	jr .transfer
++.switchRole
++	ldh a, [rDIV]
++	ld b, a
++	ldh a, [hRandomAdd]
++	xor b
++	and COOP_ROLE_RANDOM_MASK
++	add COOP_ROLE_MIN_FRAMES
++	ld [hl], a
++	xor a
++	ld [wCoopTxIndex], a
++	ld [wCoopRxIndex], a
++	ld [wCoopInFlight], a
++	ldh [rSC], a ; abandon any partial byte, so bits can't stay misaligned
++	ld a, [wCoopRole]
++	xor 1
++	ld [wCoopRole], a
++	jr nz, .transfer
++	call CoopLink_StartByte ; slave: arm the port
++	ret
++
++.transfer
++	ld a, [wCoopInFlight]
++	and a
++	jr z, .idle
++	ldh a, [rSC]
++	bit B_SC_START, a
++	ret nz ; still transferring, or still waiting for the master
++	ldh a, [rIF]
++	bit B_IF_SERIAL, a
++	ret nz ; finished, and the serial interrupt is about to handle it
++; Finished, but the interrupt was lost: DisableLCD clears rIF.
++	call CoopLink_ByteDone
++.idle
++	ld a, [wCoopRole]
++	and a
++	ret z ; ByteDone already re-armed the slave
++	ld a, [wCoopInFlight]
++	and a
++	ret nz
++	; fallthrough
++
++; Load the next outgoing byte and start (master) or allow (slave) a transfer.
++CoopLink_StartByte:
++	call CoopLink_GetTxByte
++	ldh [rSB], a
++	ld a, 1
++	ld [wCoopInFlight], a
++	ld a, [wCoopRole] ; 0 = external clock, 1 = internal clock
++	or SC_START
++	ldh [rSC], a
++	ret
++
++; Called from the serial interrupt.
++CoopLink_Serial::
++	ld a, [wCoopInFlight]
++	and a
++	ret z ; stale interrupt
++	ldh a, [rSC]
++	bit B_SC_START, a
++	ret nz ; already handled and re-armed
++	; fallthrough
++
++CoopLink_ByteDone:
++	ldh a, [rSB]
++	ld b, a
++	xor a
++	ld [wCoopInFlight], a
++	ld a, [wCoopRole]
++	and a
++	jr nz, .receive
++	push bc
++	call CoopLink_StartByte ; re-arm first, to be ready as early as possible
++	pop bc
++.receive
++	ld a, [wCoopRxIndex]
++	and a
++	jr z, .sync1
++	dec a
++	jr z, .sync2
++	dec a
++	jr z, .status
++	dec a
++	jr z, .flags
++
++; check byte
++	xor a
++	ld [wCoopRxIndex], a
++	ld a, [wCoopRxStatus]
++	ld c, a
++	ld a, [wCoopRxFlags]
++	xor c
++	cpl
++	cp b
++	ret nz
++	ld a, c
++	and COOP_VERSION_MASK
++	cp COOP_VERSION
++	ret nz
++	ld a, COOP_ALIVE_FRAMES
++	ld [wCoopAlive], a
++	bit 0, c
++	ret z ; partner is at the title screen or a menu before the game
++	ld a, [wCoopRxFlags]
++	ld b, a
++	ld a, [wCoopLastRxFlags]
++	cp b
++	ld a, b
++	ld [wCoopLastRxFlags], a
++	ret nz
++	ld [wCoopPartnerLive], a
++	ret
++
++.sync1
++	ld a, b
++	cp COOP_SYNC1
++	ret nz
++	jr .next
++.sync2
++	ld a, b
++	cp COOP_SYNC2
++	jr z, .next
++	cp COOP_SYNC1
++	ret z ; this may be the real start of a packet
++	xor a
++	ld [wCoopRxIndex], a
++	ret
++.status
++	ld a, b
++	ld [wCoopRxStatus], a
++	jr .next
++.flags
++	ld a, b
++	ld [wCoopRxFlags], a
++.next
++	ld hl, wCoopRxIndex
++	inc [hl]
++	ret
++
++; Return the next outgoing byte in a.
++CoopLink_GetTxByte:
++	ld hl, wCoopTxIndex
++	ld a, [hl]
++	inc [hl]
++	and a
++	jr z, .sync1
++	dec a
++	jr z, .sync2
++	dec a
++	jr z, .status
++	dec a
++	jr z, .flags
++; check byte
++	ld [hl], 0
++	ld a, [wCoopTxFlags]
++	ld b, a
++	ld a, [wCoopTxStatus]
++	xor b
++	cpl
++	ret
++.sync1
++	ld a, COOP_SYNC1
++	ret
++.sync2
++	ld a, COOP_SYNC2
++	ret
++.status
++; Snapshot both values, so that the check byte matches what was sent.
++	ld a, [wCoopMyFlags]
++	ld [wCoopTxFlags], a
++	ld a, [wCoopActive]
++	or COOP_VERSION
++	ld [wCoopTxStatus], a
++	ret
++.flags
++	ld a, [wCoopTxFlags]
++	ret
+diff --git a/engine/movie/oak_speech/oak_speech.asm b/engine/movie/oak_speech/oak_speech.asm
+index a5f13de..d7859f3 100644
+--- a/engine/movie/oak_speech/oak_speech.asm
++++ b/engine/movie/oak_speech/oak_speech.asm
+@@ -63,7 +63,7 @@ OakSpeech:
+ 	ldh [hTileAnimations], a
+ 	ld a, [wStatusFlags6]
+ 	bit BIT_DEBUG_MODE, a
+-	jp nz, .skipSpeech
++	jp .skipSpeech ; co-op prototype: always skip the introduction
+ 	ld de, ProfOakPic
+ 	lb bc, BANK(ProfOakPic), $00
+ 	call IntroDisplayPicCenteredOrUpperRight
+@@ -106,12 +106,6 @@ OakSpeech:
+ 	lb bc, BANK(RedPicFront), $00
+ 	call IntroDisplayPicCenteredOrUpperRight
+ 	call GBFadeInFromWhite
+-	ld a, [wStatusFlags3]
+-	and a ; ???
+-	jr nz, .next
+-	ld hl, OakSpeechText3
+-	call PrintText
+-.next
+ 	ldh a, [hLoadedROMBank]
+ 	push af
+ 	ld a, SFX_SHRINK
+diff --git a/engine/overworld/special_warps.asm b/engine/overworld/special_warps.asm
+index b20d490..e35feaf 100644
+--- a/engine/overworld/special_warps.asm
++++ b/engine/overworld/special_warps.asm
+@@ -48,12 +48,18 @@ LoadSpecialWarpData:
+ 	ld hl, ColosseumFriendWarp
+ 	jr .copyWarpData
+ .notColosseum
++; co-op prototype: new games and blackouts both lead to the arena
++	ld hl, wStatusFlags6
++	res BIT_ESCAPE_WARP, [hl]
++	jr .newGameWarp
++.unusedWarps
+ 	ld a, [wStatusFlags6]
+ 	bit BIT_DEBUG_MODE, a
+ 	; warp to wLastMap (PALLET_TOWN) for StartNewGameDebug
+ 	jr nz, .notNewGameWarp
+ 	bit BIT_FLY_OR_DUNGEON_WARP, a
+ 	jr nz, .notNewGameWarp
++.newGameWarp
+ 	ld hl, NewGameWarp
+ .copyWarpData
+ 	ld de, wCurMap
+diff --git a/home/serial.asm b/home/serial.asm
+index f8660b2..6fd58ae 100644
+--- a/home/serial.asm
++++ b/home/serial.asm
+@@ -1,51 +1,18 @@
++; The co-op link owns the serial port, so the Cable Club can't be used.
+ Serial::
+ 	push af
+ 	push bc
+ 	push de
+ 	push hl
+-	ldh a, [hSerialConnectionStatus]
+-	inc a
+-	jr z, .connectionNotYetEstablished
+-	ldh a, [rSB]
+-	ldh [hSerialReceiveData], a
+-	ldh a, [hSerialSendData]
+-	ldh [rSB], a
+-	ldh a, [hSerialConnectionStatus]
+-	cp USING_INTERNAL_CLOCK
+-	jr z, .done
+-; using external clock
+-	ld a, SC_START | SC_EXTERNAL
+-	ldh [rSC], a
+-	jr .done
+-.connectionNotYetEstablished
+-	ldh a, [rSB]
+-	ldh [hSerialReceiveData], a
+-	ldh [hSerialConnectionStatus], a
+-	cp USING_INTERNAL_CLOCK
+-	jr z, .usingInternalClock
+-; using external clock
+-	xor a
+-	ldh [rSB], a
+-	ld a, $3
+-	ldh [rDIV], a
+-.waitLoop
+-	; bug: Writing any value to rDIV resets it to $00, so `jr nz, .waitLoop`
+-	; falls through on the first read without waiting for rDIV to auto-increment
+-	; from $3 to $80.
+-	ldh a, [rDIV]
+-	bit 7, a
+-	jr nz, .waitLoop
+-	ld a, SC_START | SC_EXTERNAL
+-	ldh [rSC], a
+-	jr .done
+-.usingInternalClock
+-	xor a
+-	ldh [rSB], a
+-.done
+-	ld a, $1
+-	ldh [hSerialReceivedNewData], a
+-	ld a, SERIAL_NO_DATA_BYTE
+-	ldh [hSerialSendData], a
++	ldh a, [hLoadedROMBank]
++	push af
++	ld a, BANK(CoopLink_Serial)
++	ldh [hLoadedROMBank], a
++	ld [rROMB], a
++	call CoopLink_Serial
++	pop af
++	ldh [hLoadedROMBank], a
++	ld [rROMB], a
+ 	pop hl
+ 	pop de
+ 	pop bc
+diff --git a/home/vblank.asm b/home/vblank.asm
+index fc5d266..9d3c20d 100644
+--- a/home/vblank.asm
++++ b/home/vblank.asm
+@@ -50,6 +50,11 @@ VBlank::
+ 	ldh [hFrameCounter], a
+ 
+ .skipDec
++	ld a, BANK(CoopLink_VBlank)
++	ldh [hLoadedROMBank], a
++	ld [rROMB], a
++	call CoopLink_VBlank
++
+ 	call FadeOutAudio
+ 
+ 	ld a, [wAudioROMBank] ; music ROM bank
+diff --git a/includes.asm b/includes.asm
+index b6faf9a..d4156a0 100644
+--- a/includes.asm
++++ b/includes.asm
+@@ -20,6 +20,7 @@ INCLUDE "constants/ram_constants.asm"
+ INCLUDE "constants/misc_constants.asm"
+ INCLUDE "constants/gfx_constants.asm"
+ INCLUDE "constants/serial_constants.asm"
++INCLUDE "constants/coop_constants.asm"
+ INCLUDE "constants/script_constants.asm"
+ INCLUDE "constants/type_constants.asm"
+ INCLUDE "constants/battle_constants.asm"
+diff --git a/layout.link b/layout.link
+index 1b454a5..76b9751 100644
+--- a/layout.link
++++ b/layout.link
+@@ -177,6 +177,8 @@ ROMX $2B
+ 	"Pokédex Text"
+ ROMX $2C
+ 	"Move Names"
++ROMX $2D
++	"Coop Link"
+ WRAM0
+ 	"Audio RAM"
+ 	org $c100
+@@ -188,6 +190,7 @@ WRAM0
+ 	"Party Data"
+ 	"Main Data"
+ 	"Current Box Data"
++	"Coop Link RAM"
+ 	org $df00
+ 	"Stack"
+ VRAM
+diff --git a/main.asm b/main.asm
+index 951afdc..f0dc773 100644
+--- a/main.asm
++++ b/main.asm
+@@ -354,3 +354,8 @@ INCLUDE "data/battle_anims/frame_blocks.asm"
+ INCLUDE "engine/movie/evolution.asm"
+ INCLUDE "engine/overworld/elevator.asm"
+ INCLUDE "engine/items/tm_prices.asm"
++
++
++SECTION "Coop Link", ROMX
++
++INCLUDE "engine/coop/coop_link.asm"
+diff --git a/maps/RedsHouse2F.blk b/maps/RedsHouse2F.blk
+index dd9d1ea4b5b7504a66c13d5b534e710aafdd6cf3..dbe2bca5d37f21d07ff55108a5ca78d822327237 100644
+GIT binary patch
+literal 50
+bcmdN<RaMi`VP$32(b8rGA~-<f!o^tuYQ6&`
+
+literal 16
+UcmWd-WaZ!o0bYK79)5ly00%e#;Q#;t
+
+diff --git a/ram/wram.asm b/ram/wram.asm
+index 2d3a350..e9a407e 100644
+--- a/ram/wram.asm
++++ b/ram/wram.asm
+@@ -2126,7 +2126,10 @@ wCompletedInGameTradeFlags:: dw
+ wWarpedFromWhichWarp:: db
+ wWarpedFromWhichMap:: db
+ 
+-	ds 2
++; everything the partner has ever told us, kept in the save file
++wCoopPartnerFlags:: db
++
++	ds 1
+ 
+ wCardKeyDoorY:: db
+ wCardKeyDoorX:: db
+@@ -2248,6 +2251,26 @@ wBoxMonNicksEnd::
+ wBoxDataEnd::
+ 
+ 
++SECTION "Coop Link RAM", WRAM0
++
++; State of the background co-op link. Not saved, and not cleared by a new game.
++wCoopRole::        db ; 0 = clock slave, 1 = clock master
++wCoopAlive::       db ; frames until the link counts as down; 0 = down
++wCoopRoleTimer::   db ; frames until switching role while searching
++wCoopInFlight::    db ; 1 = a transfer was started and its byte is not yet handled
++wCoopTxIndex::     db
++wCoopRxIndex::     db
++wCoopTxFlags::     db
++wCoopTxStatus::    db
++wCoopRxStatus::    db
++wCoopRxFlags::     db
++wCoopLastRxFlags:: db
++wCoopPartnerLive:: db ; partner's flags, as last accepted from the link
++wCoopMyFlags::     db ; our flags, sent to the partner
++wCoopActive::      db ; 1 once we are in the game, so our flags are meaningful
++wCoopDoorsShown::  db ; partner flags that the current map's doors reflect
++
++
+ SECTION "Stack", WRAM0
+ 
+ ; the stack grows downward
+diff --git a/scripts/RedsHouse2F.asm b/scripts/RedsHouse2F.asm
+index 9b2575b..57e2df6 100644
+--- a/scripts/RedsHouse2F.asm
++++ b/scripts/RedsHouse2F.asm
+@@ -1,27 +1,199 @@
++; Co-op arena. It replaces Red's bedroom, so that a new game starts here.
++; Each door opens when the *partner* beats the matching trainer in their game.
++
++DEF COOP_DOOR_CLOSED_BLOCK EQU $24
++DEF COOP_DOOR_OPEN_BLOCK   EQU $05
++
+ RedsHouse2F_Script:
+ 	call EnableAutoTextBoxDrawing
+-	ld hl, RedsHouse2F_ScriptPointers
++	ld a, [wPartyCount]
++	and a
++	call z, CoopArenaGiveStarter
++	call CoopArenaUpdateFlags
++	call CoopArenaUpdateDoors
++	ld hl, CoopArenaTrainerHeaders
++	ld de, RedsHouse2F_ScriptPointers
+ 	ld a, [wRedsHouse2FCurScript]
+-	jp CallFunctionInTable
++	call ExecuteCurMapScriptInTable
++	ld [wRedsHouse2FCurScript], a
++	ret
+ 
+ RedsHouse2F_ScriptPointers:
+ 	def_script_pointers
+-	dw_const RedsHouse2FDefaultScript, SCRIPT_REDSHOUSE2F_DEFAULT
+-	dw_const RedsHouse2FNoopScript,    SCRIPT_REDSHOUSE2F_NOOP
++	dw_const CheckFightingMapTrainers,              SCRIPT_COOPARENA_DEFAULT
++	dw_const DisplayEnemyTrainerTextAndStartBattle, SCRIPT_COOPARENA_START_BATTLE
++	dw_const EndTrainerBattle,                      SCRIPT_COOPARENA_END_BATTLE
+ 
+-RedsHouse2FDefaultScript:
++CoopArenaGiveStarter:
++	ld a, CHARMANDER
++	ld [wCurPartySpecies], a
++	ld [wNamedObjectIndex], a
++	ld a, 15
++	ld [wCurEnemyLevel], a
++	ld a, $10 ; player's party, without asking for a nickname
++	ld [wMonDataLocation], a
++	call AddPartyMon
+ 	xor a
+-	ldh [hJoyHeld], a
+-	ld a, PLAYER_DIR_UP
+-	ld [wPlayerMovingDirection], a
+-	ld a, SCRIPT_REDSHOUSE2F_NOOP
+-	ld [wRedsHouse2FCurScript], a
+-	ret
++	ld [wMonDataLocation], a
++	call GetMonName
++	ld hl, wNameBuffer
++	ld de, wPartyMon1Nick
++	ld bc, NAME_LENGTH
++	jp CopyData
+ 
+-RedsHouse2FNoopScript:
++; Publish our progress, and remember the partner's.
++CoopArenaUpdateFlags:
++	ld b, 0
++	CheckEvent EVENT_BEAT_COOP_TRAINER_1
++	jr z, .notTrainer1
++	set BIT_COOP_BEAT_TRAINER_1, b
++.notTrainer1
++	CheckEvent EVENT_BEAT_COOP_TRAINER_2
++	jr z, .notTrainer2
++	set BIT_COOP_BEAT_TRAINER_2, b
++.notTrainer2
++	ld a, b
++	ld [wCoopMyFlags], a
++	ld a, 1
++	ld [wCoopActive], a
++	ld hl, wCoopPartnerFlags
++	ld a, [wCoopPartnerLive]
++	or [hl]
++	ld [hl], a
+ 	ret
+ 
++CoopArenaUpdateDoors:
++	ld hl, wCurrentMapScriptFlags
++	bit BIT_CUR_MAP_LOADED_1, [hl]
++	res BIT_CUR_MAP_LOADED_1, [hl]
++	jr nz, CoopArenaSetDoors
++; Only announce a door while nothing else is going on.
++	ld a, [wIsInBattle]
++	and a
++	ret nz
++	ld a, [wRedsHouse2FCurScript]
++	and a ; SCRIPT_COOPARENA_DEFAULT?
++	ret nz
++	ld a, [wCoopPartnerFlags]
++	ld b, a
++	ld a, [wCoopDoorsShown]
++	cp b
++	ret z
++	call CoopArenaSetDoors
++	ld a, SFX_GO_INSIDE
++	call PlaySound
++	ld a, TEXT_COOPARENA_DOOR_OPENED
++	ldh [hTextID], a
++	jp DisplayTextID
++
++CoopArenaSetDoors:
++	ld a, [wCoopPartnerFlags]
++	ld [wCoopDoorsShown], a
++	bit BIT_COOP_BEAT_TRAINER_1, a
++	lb bc, 5, 2
++	call CoopArenaSetDoor
++	ld a, [wCoopDoorsShown]
++	bit BIT_COOP_BEAT_TRAINER_2, a
++	lb bc, 2, 2
++	; fallthrough
++
++; bc = block Y, X; nz = open
++CoopArenaSetDoor:
++	ld a, COOP_DOOR_CLOSED_BLOCK
++	jr z, .gotBlock
++	ld a, COOP_DOOR_OPEN_BLOCK
++.gotBlock
++	ld [wNewTileBlockID], a
++	predef_jump ReplaceTileBlock
++
+ RedsHouse2F_TextPointers:
+ 	def_text_pointers
++	dw_const CoopArenaTrainer1Text,   TEXT_COOPARENA_TRAINER_1
++	dw_const CoopArenaTrainer2Text,   TEXT_COOPARENA_TRAINER_2
++	dw_const CoopArenaLinkGuideText,  TEXT_COOPARENA_LINK_GUIDE
++	dw_const CoopArenaGoalText,       TEXT_COOPARENA_GOAL
++	dw_const CoopArenaDoorOpenedText, TEXT_COOPARENA_DOOR_OPENED
++
++CoopArenaTrainerHeaders:
++	def_trainers
++CoopArenaTrainerHeader1:
++	trainer EVENT_BEAT_COOP_TRAINER_1, 3, CoopArenaTrainer1BattleText, CoopArenaTrainer1EndBattleText, CoopArenaTrainerAfterBattleText
++CoopArenaTrainerHeader2:
++	trainer EVENT_BEAT_COOP_TRAINER_2, 2, CoopArenaTrainer2BattleText, CoopArenaTrainer2EndBattleText, CoopArenaTrainerAfterBattleText
++	db -1 ; end
++
++CoopArenaTrainer1Text:
++	text_asm
++	ld hl, CoopArenaTrainerHeader1
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArenaTrainer2Text:
++	text_asm
++	ld hl, CoopArenaTrainerHeader2
++	call TalkToTrainer
++	jp TextScriptEnd
++
++CoopArenaTrainer1BattleText:
++	text "Beat me to open"
++	line "your partner's"
++	cont "first door!"
++	done
++
++CoopArenaTrainer1EndBattleText:
++	text "Bugs hate"
++	line "fire!"
++	prompt
++
++CoopArenaTrainer2BattleText:
++	text "Your partner got"
++	line "you in here? Now"
++	cont "return the favor!"
++	done
++
++CoopArenaTrainer2EndBattleText:
++	text "My plants"
++	line "burned up!"
++	prompt
++
++CoopArenaTrainerAfterBattleText:
++	text "That opened a"
++	line "door for your"
++	cont "partner."
++	done
++
++CoopArenaDoorOpenedText:
++	text "Your partner"
++	line "opened a door!"
++	done
++
++CoopArenaGoalText:
++	text "You made it!"
++	line "Teamwork wins!"
++	done
++
++CoopArenaLinkGuideText:
++	text_asm
++	ld hl, .LinkedText
++	ld a, [wCoopAlive]
++	and a
++	jr nz, .print
++	ld hl, .NotLinkedText
++.print
++	call PrintText
++	jp TextScriptEnd
++
++.LinkedText:
++	text "The link is up!"
++	line "Your partner is"
++	cont "connected."
++	done
++
++.NotLinkedText:
++	text "No link. Check"
++	line "the cable."
+ 
+-	text_end ; unused
++	para "You can keep"
++	line "playing. It will"
++	cont "catch up later."
++	done
